@@ -1,0 +1,149 @@
+# =====================================================================
+# Niramaya Hospitals - Laboratory test report templates
+# Single source of truth. Read by:
+#   - public/lab-dashboard.html  (dynamic form + preview)
+#   - com.hospital.service.LabReportTemplates (HTML / PDF report)
+#
+# Line formats (fields separated by ~ ; first matching @profile wins):
+#   @profile~key~match-regex~report title~lab section~specimen~verifier role~layout~accent~interp label~remarks label~default interpretation~default remarks
+#   @section~Section heading
+#   P~parameter name~unit~reference (male / general)~reference (female, optional)~kind~default value
+#
+# layout : MEASUREMENTS (Parameter | Result | Reference | Unit | Flag)
+#          FINDINGS     (Finding | Observation)
+# kind   : NUM (numeric, flagged against reference), NEG (expected negative / nil), TEXT (descriptive, no flag)
+# =====================================================================
+
+@profile~bloodgroup~blood group|abo|rh typing|rh factor~IMMUNOHAEMATOLOGY REPORT~Blood Bank & Immunohaematology~EDTA Whole Blood~Chief Pathologist~FINDINGS~#9F1239~Interpretation~Remarks~ABO and Rh(D) blood group confirmed by forward and reverse typing.~Sample free of auto-agglutination. Re-confirm group before transfusion.
+@section~Blood Grouping
+P~ABO Blood Group~~~~TEXT~O
+P~Rh (D) Factor~~~~TEXT~Positive
+P~Typing Method~~~~TEXT~Forward & Reverse (Cell and Serum) Grouping
+
+@profile~sugar~sugar|glucose|hba1c|diabet|fbs|ppbs|rbs~CLINICAL BIOCHEMISTRY REPORT~Clinical Biochemistry~Fluoride Plasma / EDTA Whole Blood (HbA1c)~Chief Pathologist~MEASUREMENTS~#0A4DA6~Interpretation~Remarks~Euglycemic status. Glycemic control is optimal within non-diabetic reference ranges.~Fasting state verified. Patient advised routine healthy lifestyle maintenance.
+@section~Glycemic Parameters
+P~Fasting Blood Sugar (FBS)~mg/dL~70 - 99~~NUM~98
+P~Post-Prandial Blood Sugar (PPBS)~mg/dL~< 140~~NUM~135
+P~Random Blood Sugar (RBS)~mg/dL~70 - 140~~NUM~110
+P~Glycated Hemoglobin (HbA1c)~%~4.0 - 5.6~~NUM~5.6
+
+@profile~lipid~lipid|cholesterol~LIPID PROFILE REPORT~Clinical Biochemistry~Serum (12-hour fasting)~Chief Pathologist~MEASUREMENTS~#B45309~Interpretation~Remarks~Desirable cardiovascular lipid profile with good cardioprotective HDL level.~12-hour overnight fasting specimen verified.
+@section~Lipid Parameters
+P~Total Cholesterol~mg/dL~< 200~~NUM~175
+P~Triglycerides~mg/dL~< 150~~NUM~120
+P~HDL Cholesterol (Good)~mg/dL~> 40~> 50~NUM~52
+P~LDL Cholesterol (Bad)~mg/dL~< 100~~NUM~98
+P~VLDL Cholesterol~mg/dL~5 - 30~~NUM~24
+P~Non-HDL Cholesterol~mg/dL~< 130~~NUM~123
+@section~Risk Ratio
+P~Total Cholesterol / HDL Ratio~Ratio~< 5.0~~NUM~3.4
+
+@profile~lft~liver|lft|hepatic~LIVER FUNCTION TEST REPORT~Clinical Biochemistry~Serum~Chief Pathologist~MEASUREMENTS~#15803D~Interpretation~Remarks~Normal hepatic parenchymal and biliary enzyme parameters. Protein synthesis capacity preserved.~Clear non-icteric serum sample evaluated.
+@section~Bilirubin
+P~Bilirubin (Total)~mg/dL~0.3 - 1.2~~NUM~0.8
+P~Bilirubin (Direct)~mg/dL~0.0 - 0.3~~NUM~0.2
+P~Bilirubin (Indirect)~mg/dL~0.2 - 0.9~~NUM~0.6
+@section~Liver Enzymes
+P~SGPT (ALT)~U/L~7 - 55~~NUM~28
+P~SGOT (AST)~U/L~8 - 48~~NUM~24
+P~Alkaline Phosphatase (ALP)~U/L~44 - 147~~NUM~78
+@section~Proteins
+P~Total Protein~g/dL~6.0 - 8.3~~NUM~7.2
+P~Albumin~g/dL~3.5 - 5.2~~NUM~4.2
+P~Globulin~g/dL~2.0 - 3.5~~NUM~3.0
+P~A/G Ratio~Ratio~1.1 - 2.2~~NUM~1.4
+
+@profile~kft~kidney|kft|renal|rft~RENAL FUNCTION TEST REPORT~Clinical Biochemistry~Serum~Chief Pathologist~MEASUREMENTS~#0F766E~Interpretation~Remarks~Normal glomerular filtration and renal clearance parameters. Serum electrolytes in balance.~Estimated GFR > 90 mL/min/1.73m2.
+@section~Renal Markers
+P~Serum Creatinine~mg/dL~0.7 - 1.3~0.6 - 1.1~NUM~0.9
+P~Blood Urea~mg/dL~15 - 40~~NUM~22
+P~BUN (Blood Urea Nitrogen)~mg/dL~7 - 20~~NUM~10.3
+P~Serum Uric Acid~mg/dL~3.5 - 7.2~2.6 - 6.0~NUM~5.1
+@section~Electrolytes
+P~Serum Sodium~mEq/L~136 - 145~~NUM~140
+P~Serum Potassium~mEq/L~3.5 - 5.1~~NUM~4.2
+P~Serum Chloride~mEq/L~98 - 107~~NUM~102
+
+@profile~thyroid~thyroid|tsh|\bt3\b|\bt4\b~ENDOCRINOLOGY REPORT~Endocrinology & Immunoassay~Serum (Chemiluminescence Immunoassay)~Chief Pathologist~MEASUREMENTS~#7C3AED~Interpretation~Remarks~Euthyroid state. Thyroid stimulation and circulating free and total iodothyronines are within physiological limits.~No primary or secondary thyroid dysfunction identified.
+@section~Thyroid Function Parameters
+P~TSH (Thyroid Stimulating Hormone)~uIU/mL~0.40 - 4.00~~NUM~2.35
+P~Total T3 (Triiodothyronine)~ng/dL~80 - 200~~NUM~120
+P~Total T4 (Thyroxine)~ug/dL~5.0 - 12.0~~NUM~8.4
+P~Free T3 (FT3)~pg/mL~2.3 - 4.2~~NUM~3.1
+P~Free T4 (FT4)~ng/dL~0.8 - 1.8~~NUM~1.2
+
+@profile~urine~urine|urinalysis~URINE ANALYSIS REPORT~Clinical Pathology~Urine (Mid-stream, Clean Catch)~Chief Pathologist~MEASUREMENTS~#A16207~Interpretation~Remarks~Routine urinalysis shows clear physical properties with absent proteinuria, glycosuria, or active inflammatory sediment.~Specimen clean, mid-stream void. No signs of active urinary tract infection.
+@section~Physical & Chemical Examination
+P~Color & Appearance~~Pale Yellow, Clear~~TEXT~Pale Yellow / Clear
+P~Specific Gravity~~1.005 - 1.030~~NUM~1.018
+P~pH~~4.6 - 8.0~~NUM~6.0
+P~Protein / Albumin~~Negative~~NEG~Nil / Negative
+P~Glucose / Sugar~~Negative~~NEG~Negative
+P~Ketone Bodies~~Negative~~NEG~Negative
+@section~Microscopic Examination
+P~Pus Cells (WBC)~/HPF~0 - 5~~NUM~1-2
+P~Red Blood Cells (RBC)~/HPF~0 - 2~~NUM~Nil
+P~Epithelial Cells~/HPF~0 - 5~~NUM~Few
+P~Casts & Crystals~~Not seen~~NEG~None seen
+
+@profile~electrolytes~electrolyte~SERUM ELECTROLYTES REPORT~Clinical Biochemistry~Serum (ISE Method)~Chief Pathologist~MEASUREMENTS~#0369A1~Interpretation~Remarks~Electrolyte balance and acid-base status are within physiological equilibrium.~Non-hemolyzed sample analyzed on ion-selective electrode (ISE).
+@section~Electrolyte Panel
+P~Serum Sodium (Na+)~mEq/L~136 - 145~~NUM~140
+P~Serum Potassium (K+)~mEq/L~3.5 - 5.1~~NUM~4.2
+P~Serum Chloride (Cl-)~mEq/L~98 - 107~~NUM~102
+P~Serum Bicarbonate (HCO3-)~mEq/L~22 - 29~~NUM~24
+P~Serum Calcium (Total)~mg/dL~8.6 - 10.2~~NUM~9.4
+
+@profile~esrcrp~esr|crp|c-reactive~INFLAMMATORY MARKERS REPORT~Haematology & Serology~EDTA Whole Blood (ESR) / Serum (CRP)~Chief Pathologist~MEASUREMENTS~#BE123C~Interpretation~Remarks~Inflammatory markers are within normal limits.~Negative for acute phase inflammatory reaction.
+@section~Inflammatory Markers
+P~ESR (Westergren 1st Hr)~mm/hr~0 - 15~0 - 20~NUM~12
+P~C-Reactive Protein (CRP)~mg/L~< 5.0~~NUM~1.8
+
+@profile~xray~x-?ray|radiograph|imaging|radiolog|chest~RADIOLOGY REPORT~Radio-Diagnosis & Imaging~Digital Radiography (DR)~Consultant Radiologist~FINDINGS~#334155~Radiological Impression~Radiologist Remarks~Normal Chest Radiograph (PA View). No acute cardiopulmonary pathology or active parenchymal infiltrate.~Clinically correlate if persistent respiratory symptoms.
+@section~Radiographic Findings
+P~Region Examined~~~~TEXT~Chest
+P~Examination View~~~~TEXT~PA View / Standard Erect
+P~Lung Fields~~~~TEXT~Clear bilateral lung fields. No consolidation or effusion.
+P~Cardiac Silhouette~~~~TEXT~Normal cardiothoracic ratio (< 0.5)
+P~Costophrenic Angles~~~~TEXT~Sharp and clear bilaterally
+P~Bony Thorax~~~~TEXT~Intact ribs and thoracic cage
+
+@profile~mri~mri|magnetic resonance~MRI IMAGING REPORT~Radio-Diagnosis & Imaging~Magnetic Resonance Imaging (1.5 Tesla)~Consultant Radiologist~FINDINGS~#1D4ED8~Radiological Impression~Radiologist Remarks~No focal lesion, abnormal signal intensity or mass effect identified in the scanned region.~Correlate clinically. Follow-up imaging only if symptoms persist.
+@section~MRI Study Details
+P~Region Scanned~~~~TEXT~Brain
+P~Sequences Acquired~~~~TEXT~T1, T2, FLAIR, DWI
+P~Contrast Study~~~~TEXT~Plain study (no contrast administered)
+@section~MRI Findings
+P~Parenchyma / Signal Intensity~~~~TEXT~Normal signal intensity. No focal lesion.
+P~Ventricles & Midline~~~~TEXT~Normal size and configuration. Midline structures central.
+P~Other Observations~~~~TEXT~No abnormal enhancement or extra-axial collection.
+
+@profile~ecg~ecg|ekg|electrocardio~CARDIAC DIAGNOSTICS REPORT~Cardiac Diagnostics~12-Lead Resting ECG~Consultant Cardiologist~MEASUREMENTS~#0E7490~Interpretation~Doctor Recommendation~Normal cardiac rhythm and axis. No acute ST-T wave ischemic changes or conduction delays detected.~Routine annual cardiac evaluation.
+@section~ECG Measurements
+P~Heart Rate~bpm~60 - 100~~NUM~72
+P~Rhythm~~Regular Sinus Rhythm~~TEXT~Normal Sinus Rhythm
+P~PR Interval~ms~120 - 200~~NUM~154
+P~QRS Duration~ms~80 - 120~~NUM~92
+P~QTc Interval~ms~< 450~< 460~NUM~410
+P~Cardiac Axis~~Normal (-30 to +90 deg)~~TEXT~Normal axis
+
+@profile~cbc~cbc|blood count|hemogram|haemogram|blood test|hematolog|haematolog~HAEMATOLOGY REPORT~Haematology~EDTA Whole Blood~Chief Pathologist~MEASUREMENTS~#C2410C~Clinical Interpretation~Pathologist Remarks~Normal Complete Blood Count parameters. Red cell indices and differential leukocyte counts within physiological limits.~No hemoparasites or immature blast cells detected on peripheral blood smear.
+@section~Primary Haematology Parameters
+P~Hemoglobin (Hb)~g/dL~13.0 - 17.0~12.0 - 15.0~NUM~14.2
+P~Total WBC Count~cells/mcL~4,000 - 11,000~~NUM~7,500
+P~RBC Count~million/mcL~4.5 - 5.5~3.8 - 4.8~NUM~4.80
+P~Platelet Count~cells/mcL~150,000 - 410,000~~NUM~280,000
+P~Packed Cell Volume (PCV)~%~40 - 50~36 - 46~NUM~42.5
+P~Mean Corpuscular Volume (MCV)~fL~83 - 101~~NUM~88.0
+P~MCH~pg~27 - 32~~NUM~29.5
+P~MCHC~g/dL~31.5 - 34.5~~NUM~33.8
+@section~Differential Leukocyte Count (DLC)
+P~Neutrophils~%~40 - 80~~NUM~58
+P~Lymphocytes~%~20 - 40~~NUM~32
+P~Monocytes~%~2 - 10~~NUM~5
+P~Eosinophils~%~1 - 6~~NUM~4
+P~Basophils~%~0 - 2~~NUM~1
+
+@profile~generic~.*~LABORATORY REPORT~Diagnostic Laboratory~As per test~Chief Pathologist~FINDINGS~#0A4DA6~Clinical Observations~Pathologist Remarks~Patient test results lie within standard reference diagnostic ranges.~No pathological abnormality identified.
+@section~Test Result
+P~Primary Diagnostic Result~~~~TEXT~Normal Diagnostic Parameters
