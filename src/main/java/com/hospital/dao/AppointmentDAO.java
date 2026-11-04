@@ -13,6 +13,89 @@ import java.util.List;
  */
 public class AppointmentDAO {
 
+    // ---------------------------------------------------------------------
+    // Doctor identity + date helpers
+    // Patients book with doctorId = id OR email OR name, and dates arrive as
+    // "Today", "2026-10-19" or "04 Nov 2026 (Wed)". These helpers make the
+    // doctor-side queries tolerant of all of those.
+    // ---------------------------------------------------------------------
+    private static String stripDr(String n) {
+        return n == null ? "" : n.toLowerCase().replaceAll("^dr\\.?\\s*", "").replaceAll("\\s*\\(.*?\\)\\s*$", "").trim();
+    }
+
+    /** Every identifier (id, email, name) a doctor may have been stored under. */
+    private java.util.Set<String> resolveDoctorKeys(Connection conn, String ref) {
+        java.util.Set<String> keys = new java.util.LinkedHashSet<>();
+        if (ref == null || ref.trim().isEmpty()) return keys;
+        String r = ref.trim();
+        keys.add(r.toLowerCase());
+        String sql = "SELECT doctor_id, email, name, doctor_name FROM doctors WHERE LOWER(doctor_id) = ? OR LOWER(email) = ? OR LOWER(name) = ? OR LOWER(doctor_name) = ? OR LOWER(name) LIKE ?";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            String lr = r.toLowerCase();
+            ps.setString(1, lr); ps.setString(2, lr); ps.setString(3, lr); ps.setString(4, lr);
+            ps.setString(5, "%" + stripDr(r) + "%");
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    for (String c : new String[]{"doctor_id", "email", "name", "doctor_name"}) {
+                        String v = rs.getString(c);
+                        if (v != null && !v.trim().isEmpty()) keys.add(v.trim().toLowerCase());
+                    }
+                }
+            }
+        } catch (SQLException ignored) {}
+        return keys;
+    }
+
+    private List<Appointment> queryByDoctor(String doctorRef, String extraWhere) {
+        List<Appointment> list = new ArrayList<>();
+        if (doctorRef == null || doctorRef.trim().isEmpty()) return list;
+        try (Connection conn = DBConnection.getConnection()) {
+            java.util.Set<String> keys = resolveDoctorKeys(conn, doctorRef);
+            if (keys.isEmpty()) return list;
+            StringBuilder ph = new StringBuilder();
+            for (int i = 0; i < keys.size(); i++) ph.append(i == 0 ? "?" : ",?");
+            StringBuilder like = new StringBuilder();
+            java.util.List<String> likeVals = new ArrayList<>();
+            for (String k : keys) {
+                String n = stripDr(k);
+                if (n.length() >= 4 && !n.contains("@") && !k.matches("(?i)doc\\d+")) {
+                    like.append(" OR LOWER(doctor_name) LIKE ?");
+                    likeVals.add("%" + n + "%");
+                }
+            }
+            String sql = "SELECT * FROM appointments WHERE (LOWER(doctor_id) IN (" + ph + ") OR LOWER(doctor_name) IN (" + ph + ")" + like + ")"
+                    + (extraWhere == null ? "" : " AND " + extraWhere) + " ORDER BY appointment_date DESC";
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                int idx = 1;
+                for (String k : keys) ps.setString(idx++, k);
+                for (String k : keys) ps.setString(idx++, k);
+                for (String v : likeVals) ps.setString(idx++, v);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) list.add(mapResultSetToAppointment(rs));
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("Error fetching doctor appointments: " + e.getMessage());
+        }
+        return list;
+    }
+
+    /** Parses "Today", "2026-10-19", "04 Nov 2026", "04 Nov 2026 (Wed)", "4 Nov 2026". Returns null if unknown. */
+    static java.time.LocalDate parseApptDate(String raw) {
+        if (raw == null) return null;
+        String t = raw.trim();
+        if (t.isEmpty()) return null;
+        if (t.equalsIgnoreCase("today")) return java.time.LocalDate.now();
+        if (t.equalsIgnoreCase("tomorrow")) return java.time.LocalDate.now().plusDays(1);
+        t = t.replaceAll("\\s*\\(.*?\\)\\s*$", "").replace(",", "").replace("Sept", "Sep").trim();
+        try { return java.time.LocalDate.parse(t.length() > 10 ? t.substring(0, 10) : t); } catch (Exception ignored) {}
+        String[] fmts = {"dd MMM yyyy", "d MMM yyyy", "dd-MM-yyyy", "dd/MM/yyyy", "MMM dd yyyy"};
+        for (String f : fmts) {
+            try { return java.time.LocalDate.parse(t, java.time.format.DateTimeFormatter.ofPattern(f, java.util.Locale.ENGLISH)); } catch (Exception ignored) {}
+        }
+        return null;
+    }
+
     public boolean createAppointment(Appointment appt) {
         if (appt == null || appt.getAppointmentId() == null || appt.getAppointmentId().trim().isEmpty()) {
             return false;
@@ -213,29 +296,11 @@ public class AppointmentDAO {
 
 
     /**
-     * Get appointments booked specifically for a given doctor.
-     * Doctor A never sees Doctor B's appointments.
+     * All appointments for a doctor, matched by doctor id, email OR name
+     * (whatever the booking was stored under). Newest first.
      */
     public List<Appointment> getAppointmentsByDoctor(String doctorIdOrEmail) {
-        List<Appointment> list = new ArrayList<>();
-        if (doctorIdOrEmail == null || doctorIdOrEmail.trim().isEmpty()) {
-            return list;
-        }
-        String searchVal = doctorIdOrEmail.trim().toLowerCase();
-        String sql = "SELECT * FROM appointments WHERE LOWER(doctor_id) = ? OR LOWER(doctor_name) LIKE ? ORDER BY appointment_date DESC";
-        try (Connection conn = DBConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, searchVal);
-            ps.setString(2, "%" + searchVal + "%");
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    list.add(mapResultSetToAppointment(rs));
-                }
-            }
-        } catch (SQLException e) {
-            System.err.println("Error fetching doctor appointments: " + e.getMessage());
-        }
-        return list;
+        return queryByDoctor(doctorIdOrEmail, null);
     }
 
     /**
@@ -306,55 +371,23 @@ public class AppointmentDAO {
         return list;
     }
 
+    /**
+     * Doctor's live queue: every non-completed / non-cancelled appointment that falls on today
+     * (any stored date format) plus anything still in "Today" form. Sorted by slot time.
+     */
     public List<Appointment> getTodaysPatientsForDoctor(String doctorIdOrEmail) {
-        List<Appointment> list = new ArrayList<>();
-        String todayStr = java.time.LocalDate.now().toString();
-        String searchVal = doctorIdOrEmail != null ? doctorIdOrEmail.trim().toLowerCase() : "";
-        String sql;
-        if (DBConnection.isPostgreSQL()) {
-            sql = "SELECT * FROM appointments WHERE (appointment_date = CURRENT_DATE::text OR appointment_date = ? OR LOWER(appointment_date) = 'today') AND UPPER(status) NOT IN ('COMPLETED', 'CANCELLED') AND (LOWER(doctor_id) = ? OR LOWER(doctor_name) LIKE ?) ORDER BY appointment_time ASC";
-        } else {
-            sql = "SELECT * FROM appointments WHERE (appointment_date = ? OR LOWER(appointment_date) = 'today' OR SUBSTR(created_at,1,10) = ?) AND UPPER(status) NOT IN ('COMPLETED', 'CANCELLED') AND (LOWER(doctor_id) = ? OR LOWER(doctor_name) LIKE ?) ORDER BY appointment_time ASC";
+        java.time.LocalDate today = java.time.LocalDate.now();
+        List<Appointment> out = new ArrayList<>();
+        for (Appointment a : queryByDoctor(doctorIdOrEmail, "UPPER(status) NOT IN ('COMPLETED', 'COMPLETED_CONSULTATION', 'CANCELLED', 'REJECTED')")) {
+            java.time.LocalDate d = parseApptDate(a.getAppointmentDate());
+            if (d != null && d.equals(today)) out.add(a);
         }
-        try (Connection conn = DBConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, todayStr);
-            if (DBConnection.isPostgreSQL()) {
-                ps.setString(2, searchVal);
-                ps.setString(3, "%" + searchVal + "%");
-            } else {
-                ps.setString(2, todayStr);
-                ps.setString(3, searchVal);
-                ps.setString(4, "%" + searchVal + "%");
-            }
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    list.add(mapResultSetToAppointment(rs));
-                }
-            }
-        } catch (SQLException e) {
-            System.err.println("Error fetching doctor's today patients: " + e.getMessage());
-        }
-        return list;
+        out.sort((x, y) -> String.valueOf(x.getAppointmentTime()).compareToIgnoreCase(String.valueOf(y.getAppointmentTime())));
+        return out;
     }
 
     public List<Appointment> getCompletedConsultationsForDoctor(String doctorIdOrEmail) {
-        List<Appointment> list = new ArrayList<>();
-        String searchVal = doctorIdOrEmail != null ? doctorIdOrEmail.trim().toLowerCase() : "";
-        String sql = "SELECT * FROM appointments WHERE UPPER(status) IN ('COMPLETED', 'COMPLETED_CONSULTATION') AND (LOWER(doctor_id) = ? OR LOWER(doctor_name) LIKE ?) ORDER BY updated_at DESC, appointment_date DESC";
-        try (Connection conn = DBConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, searchVal);
-            ps.setString(2, "%" + searchVal + "%");
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    list.add(mapResultSetToAppointment(rs));
-                }
-            }
-        } catch (SQLException e) {
-            System.err.println("Error fetching completed consultations for doctor: " + e.getMessage());
-        }
-        return list;
+        return queryByDoctor(doctorIdOrEmail, "UPPER(status) IN ('COMPLETED', 'COMPLETED_CONSULTATION')");
     }
 
     public List<Appointment> getTodaysAppointmentsForPatient(String patientId) {
