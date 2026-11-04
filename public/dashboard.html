@@ -7455,6 +7455,12 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
       }
     }
   }
+
+  function filterLabReports() {
+    const q = (document.getElementById('inputSearchLabReports')?.value || '').trim().toLowerCase();
+    document.querySelectorAll('#labReportsTbody tr').forEach(tr => {
+      tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+    });
   }
 
   function escapeHtml(str) {
