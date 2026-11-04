@@ -1861,7 +1861,7 @@
       }
 
       if (viewId === 'dashHome') loadDashboardData();
-      if (viewId === 'dashAppts') renderApptsTable();
+      if (viewId === 'dashAppts') reloadAppts();
       if (viewId === 'dashPatients') renderPatientsTable();
       if (viewId === 'dashHistory') renderHistoryTable();
       if (viewId === 'dashLab') loadDoctorLabReports();
@@ -1942,11 +1942,52 @@
       return false;
     }
 
+    // Appointments booked by patients live on the SERVER (any browser/device).
+    // This cache is refreshed from /api/appointments and merged into getDocAppts().
+    let serverApptsCache = [];
+    async function refreshServerAppts() {
+      const ref = sessionStorage.getItem('niramaya_employee_code') || docProfile.doctorId || currentUserEmail || docProfile.name;
+      if (!ref) return;
+      try {
+        const res = await fetch('/api/appointments?doctorId=' + encodeURIComponent(ref));
+        if (!res.ok) return;
+        const rows = await res.json();
+        if (!Array.isArray(rows)) return;
+        serverApptsCache = rows.map(r => {
+          const up = String(r.status || '').toUpperCase();
+          return {
+            _server: true,
+            token: r.appointmentId,
+            id: r.appointmentId,
+            appointmentId: r.appointmentId,
+            patientId: r.patientId,
+            patientName: r.patientName,
+            doctorId: r.doctorId,
+            doctorName: r.doctorName,
+            slotTime: r.time,
+            bookingDate: r.date,
+            paymentStatus: r.paymentStatus,
+            status: up.includes('COMPLETED') ? 'COMPLETED' : (up.includes('CANCEL') || up.includes('REJECT')) ? 'CANCELLED' : 'PENDING'
+          };
+        });
+      } catch (e) { /* offline: fall back to local data */ }
+    }
+    async function reloadAppts() {
+      await refreshServerAppts();
+      renderApptsTable();
+    }
+
     function getDocAppts() {
-      let allAppts = [];
+      let allAppts = [...serverApptsCache];
+      const seenIds = new Set(allAppts.map(x => String(x.token).replace('#','')));
       try {
         let primary = JSON.parse(localStorage.getItem('niramaya_all_appointments') || '[]');
-        if (Array.isArray(primary)) allAppts.push(...primary);
+        if (Array.isArray(primary)) {
+          primary.forEach(x => {
+            const k = String(x.token || x.id || x.appointmentId || '').replace('#','');
+            if (!k || !seenIds.has(k)) allAppts.push(x);
+          });
+        }
       } catch(e){}
 
       // Also scan all patient booking keys so no appointment is ever missed!
@@ -1957,7 +1998,7 @@
             const list = JSON.parse(localStorage.getItem(k) || '[]');
             if (Array.isArray(list)) {
               list.forEach(item => {
-                if (item && !allAppts.some(existing => (existing.token && existing.token === item.token) || (existing.id && existing.id === item.id))) {
+                if (item && !allAppts.some(existing => (existing.token && existing.token === item.token) || (existing.id && existing.id === item.id)) && !seenIds.has(String(item.token || item.id || '').replace('#',''))) {
                   allAppts.push(item);
                 }
               });
@@ -1978,7 +2019,7 @@
           bookingDate: a.bookingDate || a.date || a.appointmentDate || 'Today',
           status: a.status || 'PENDING'
         };
-      }).filter(a => isAppointmentForCurrentDoctor(a));
+      }).filter(a => a._server || isAppointmentForCurrentDoctor(a));
     }
 
     async function loadDashboardData() {
@@ -2215,7 +2256,7 @@
             localStorage.setItem('niramaya_appointments', JSON.stringify(allAppts));
           } catch(e){}
           await loadDashboardData();
-          renderApptsTable();
+          await reloadAppts();
         } else {
           showToast('⚠️ ' + data.message);
         }
@@ -2246,7 +2287,7 @@
             localStorage.setItem('niramaya_appointments', JSON.stringify(allAppts));
           } catch(e){}
           await loadDashboardData();
-          renderApptsTable();
+          await reloadAppts();
         } else {
           showToast('⚠️ ' + data.message);
         }
@@ -2276,7 +2317,7 @@
 
           showToast('✅ Consultation completed! Patient moved to Completed History.');
           await loadDashboardData();
-          renderApptsTable();
+          await reloadAppts();
           if (typeof renderHistoryTable === 'function') renderHistoryTable();
         } else {
           showToast('⚠️ ' + data.message);
@@ -2987,7 +3028,8 @@
 
     // Initialize on load & auto-refresh daily/every 15s
     try { loadDashboardData(); } catch(e){ console.error('Dashboard load error:', e); }
-    setInterval(loadDashboardData, 15000);
+    setInterval(() => { loadDashboardData(); reloadAppts(); }, 15000);
+    reloadAppts();
     try { addMedicineRow('Paracetamol 650mg', 1, 0, 1, 'After Food', 5); } catch(e){ console.error(e); }
 
     // DAILY REPORT MODAL HANDLERS
