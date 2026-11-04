@@ -542,6 +542,13 @@
         </div>
       </div>
 
+      <!-- Report type badge, test tabs (multi-test bookings) and status line -->
+      <div style="margin:14px 0 4px 0;">
+        <span id="genReportTypeBadge" style="display:inline-block; color:#fff; font-weight:700; font-size:0.78rem; padding:4px 12px; border-radius:20px; background:#0A4DA6;"></span>
+      </div>
+      <div id="testTabs" style="display:none; margin:10px 0;"></div>
+      <div id="genStatusMsg" style="display:none; background:#DCFCE7; color:#15803D; font-weight:600; font-size:0.85rem; padding:8px 12px; border-radius:8px; margin-bottom:10px;"></div>
+
       <!-- Dynamic Clinical Test Fields -->
       <div class="dynamic-fields-card">
         <h4 style="font-family:'Sora',sans-serif; color:#6B21A8; margin-bottom:14px;" id="dynamicTitle">Dynamic Fields — Complete Blood Count (CBC)</h4>
@@ -1133,199 +1140,210 @@
       document.getElementById('lblTestName').textContent = currentBooking.testName || 'Diagnostic Test';
       document.getElementById('lblReportDate').textContent = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
-      renderDynamicFields(currentBooking.testName);
-      document.getElementById('generateReportModal').style.display = 'flex';
+      loadLabProfiles().then(() => {
+        labTests = splitTests(currentBooking.testName);
+        testDrafts = labTests.map(() => ({ values: {}, interp: null, remarks: null, saved: false }));
+        activeTestIdx = 0;
+        const msg = document.getElementById('genStatusMsg');
+        if (msg) { msg.style.display = 'none'; msg.textContent = ''; }
+        renderDynamicFields();
+        document.getElementById('generateReportModal').style.display = 'flex';
+      });
     }
 
     function closeGenerateModal() {
       document.getElementById('generateReportModal').style.display = 'none';
     }
 
-    function renderDynamicFields(testName) {
+    // =============================================================
+    // PER-TEST REPORT ENGINE
+    // Every test has its own report template (fields, groups, reference ranges,
+    // layout, title). Templates live in /assets/lab-test-profiles.txt and are the
+    // same ones the server uses to build the HTML / PDF report.
+    // =============================================================
+    let LAB_PROFILES = [];
+    let labProfilesPromise = null;
+    let labTests = [];        // tests contained in the current booking (one report each)
+    let activeTestIdx = 0;
+    let testDrafts = [];      // per-test entered values + saved state
+
+    const FALLBACK_PROFILE = {
+      key: 'generic', match: /.*/i, title: 'LABORATORY REPORT', labSection: 'Diagnostic Laboratory',
+      specimen: 'As per test', verifierRole: 'Chief Pathologist', layout: 'FINDINGS', accent: '#0A4DA6',
+      interpLabel: 'Clinical Observations', remarksLabel: 'Pathologist Remarks',
+      defaultInterp: 'Patient test results lie within standard reference diagnostic ranges.',
+      defaultRemarks: 'No pathological abnormality identified.',
+      params: [{ name: 'Primary Diagnostic Result', unit: '', refM: '', refF: '', kind: 'TEXT', def: 'Normal Diagnostic Parameters', section: 'Test Result' }]
+    };
+
+    function parseLabProfiles(text) {
+      const out = []; let cur = null; let section = 'Test Result';
+      text.split(/\r?\n/).forEach(raw => {
+        const line = raw.trim();
+        if (!line || line.startsWith('#')) return;
+        const f = line.split('~');
+        if (f[0] === '@profile' && f.length >= 13) {
+          let rx; try { rx = new RegExp(f[2], 'i'); } catch (e) { rx = /$^/; }
+          cur = { key: f[1], match: rx, title: f[3], labSection: f[4], specimen: f[5], verifierRole: f[6], layout: f[7],
+                  accent: f[8], interpLabel: f[9], remarksLabel: f[10], defaultInterp: f[11], defaultRemarks: f[12], params: [] };
+          out.push(cur);
+        } else if (f[0] === '@section' && f.length >= 2) {
+          section = f[1];
+        } else if (f[0] === 'P' && f.length >= 7 && cur) {
+          cur.params.push({ name: f[1], unit: f[2], refM: f[3], refF: f[4], kind: (f[5] || 'NUM').toUpperCase(), def: f[6], section });
+        }
+      });
+      return out;
+    }
+
+    function loadLabProfiles() {
+      if (LAB_PROFILES.length) return Promise.resolve(LAB_PROFILES);
+      if (!labProfilesPromise) {
+        labProfilesPromise = fetch('/assets/lab-test-profiles.txt', { cache: 'no-store' })
+          .then(r => r.ok ? r.text() : '')
+          .then(t => { LAB_PROFILES = parseLabProfiles(t); return LAB_PROFILES; })
+          .catch(() => [])
+          .then(p => { if (!p.length) { LAB_PROFILES = [FALLBACK_PROFILE]; } labProfilesPromise = null; return LAB_PROFILES; });
+      }
+      return labProfilesPromise;
+    }
+
+    function resolveProfile(testName) {
+      const t = testName || '';
+      return LAB_PROFILES.find(p => p.match.test(t)) || FALLBACK_PROFILE;
+    }
+
+    // "Blood Test, ECG, Lipid Profile" -> three tests. Splits only outside brackets and merges names that map to one template.
+    function splitTests(testName) {
+      const parts = []; let depth = 0; let buf = '';
+      for (const ch of (testName || '')) {
+        if (ch === '(') depth++;
+        if (ch === ')') depth = Math.max(0, depth - 1);
+        if (depth === 0 && (ch === ',' || ch === '&' || ch === '+')) { parts.push(buf); buf = ''; } else { buf += ch; }
+      }
+      parts.push(buf);
+      const merged = [];
+      parts.map(s => s.trim()).filter(Boolean).forEach(name => {
+        const profile = resolveProfile(name);
+        const dup = merged.find(m => m.profile.key === profile.key && profile.key !== 'generic');
+        if (dup) { dup.name += ' & ' + name; } else { merged.push({ name, profile }); }
+      });
+      return merged.length ? merged : [{ name: testName || 'Diagnostic Test', profile: resolveProfile(testName) }];
+    }
+
+    function paramLabel(p) { return p.unit ? p.name + ' (' + p.unit + ')' : p.name; }
+    function isFemale() { return /^f/i.test((currentBooking && currentBooking.patientGender) || ''); }
+    function refFor(p) { return (isFemale() && p.refF) ? p.refF : p.refM; }
+    function hesc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+    function labFlag(p, value) {
+      const v = String(value || '').trim().toLowerCase();
+      if (!v || p.kind === 'TEXT') return '';
+      if (p.kind === 'NEG') return /\b(neg|negative|nil|absent|none|not seen|not detected|nd)\b/.test(v) ? 'Normal' : 'Abnormal';
+      let nums = (v.replace(/,/g, '').match(/\d+(?:\.\d+)?/g) || []).map(Number);
+      if (!nums.length) {
+        if (/\b(nil|absent|none|nd)\b/.test(v)) nums = [0];
+        else return /(many|numerous|plenty|abundant|packed|\+)/.test(v) ? 'Abnormal' : 'Normal';
+      }
+      const lo = Math.min(...nums), hi = Math.max(...nums);
+      const r = (refFor(p) || '').replace(/,/g, '').trim();
+      let m;
+      if ((m = r.match(/^(-?\d+(?:\.\d+)?)\s*-\s*(-?\d+(?:\.\d+)?)/))) { if (lo < +m[1]) return 'Low'; if (hi > +m[2]) return 'High'; }
+      else if ((m = r.match(/^<\s*(\d+(?:\.\d+)?)/))) { if (hi >= +m[1]) return 'High'; }
+      else if ((m = r.match(/^>\s*(\d+(?:\.\d+)?)/))) { if (lo <= +m[1]) return 'Low'; }
+      return 'Normal';
+    }
+
+    function snapshotActiveDraft() {
+      if (!labTests.length) return;
+      const d = testDrafts[activeTestIdx]; if (!d) return;
+      document.querySelectorAll('#dynamicFormContainer input[data-key]').forEach(el => { d.values[el.dataset.key] = el.value; });
+      const i = document.getElementById('fld_interp'), r = document.getElementById('fld_remarks');
+      if (i) d.interp = i.value;
+      if (r) d.remarks = r.value;
+    }
+
+    function renderTestTabs() {
+      const box = document.getElementById('testTabs');
+      if (!box) return;
+      if (labTests.length < 2) { box.style.display = 'none'; box.innerHTML = ''; return; }
+      box.style.display = 'block';
+      box.innerHTML = `<div style="font-size:0.8rem; color:var(--ink-soft); margin-bottom:6px;">
+          This booking has <b>${labTests.length} tests</b> — each test gets its own separate report.</div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">` +
+        labTests.map((t, i) => {
+          const saved = testDrafts[i].saved;
+          const cls = i === activeTestIdx ? 'btn-primary' : 'btn-secondary';
+          return `<button type="button" class="btn ${cls}" onclick="switchReportTest(${i})">${saved ? '✅ ' : ''}${i + 1}. ${hesc(t.name)}</button>`;
+        }).join('') + '</div>';
+    }
+
+    function switchReportTest(i) {
+      snapshotActiveDraft();
+      activeTestIdx = i;
+      renderDynamicFields();
+    }
+
+    function renderDynamicFields() {
       const container = document.getElementById('dynamicFormContainer');
       const title = document.getElementById('dynamicTitle');
-      title.textContent = 'Dynamic Fields — ' + testName;
-      const t = (testName || '').toLowerCase();
+      const test = labTests[activeTestIdx];
+      const prof = test.profile;
+      const draft = testDrafts[activeTestIdx];
+      title.textContent = 'Dynamic Fields — ' + test.name;
+      document.getElementById('lblTestName').textContent = test.name;
+      document.getElementById('genReportTypeBadge').textContent = prof.title + ' · ' + prof.specimen;
+      document.getElementById('genReportTypeBadge').style.background = prof.accent;
 
+      const sections = [...new Set(prof.params.map(p => p.section))];
+      const findings = prof.layout === 'FINDINGS';
       let html = '';
-      if (t.includes('cbc') || t.includes('blood count') || t.includes('hemogram')) {
-        html = `
-          <div style="font-weight:700; color:var(--primary); margin-bottom:6px; font-size:0.85rem;">PRIMARY HEMATOLOGY PARAMETERS</div>
-          <div class="grid-3">
-            <div class="form-group"><label>Hemoglobin (Hb) (g/dL)</label><input type="text" id="fld_hb" value="14.2"></div>
-            <div class="form-group"><label>Total WBC Count (cells/mcL)</label><input type="text" id="fld_wbc" value="7,500"></div>
-            <div class="form-group"><label>RBC Count (million/mcL)</label><input type="text" id="fld_rbc" value="4.80"></div>
-            <div class="form-group"><label>Platelet Count (cells/mcL)</label><input type="text" id="fld_platelets" value="280,000"></div>
-            <div class="form-group"><label>Packed Cell Volume (PCV) (%)</label><input type="text" id="fld_hct" value="42.5"></div>
-            <div class="form-group"><label>Mean Corpuscular Volume (MCV) (fL)</label><input type="text" id="fld_mcv" value="88.0"></div>
-            <div class="form-group"><label>MCH (pg)</label><input type="text" id="fld_mch" value="29.5"></div>
-            <div class="form-group"><label>MCHC (g/dL)</label><input type="text" id="fld_mchc" value="33.8"></div>
-          </div>
-          <div style="font-weight:700; color:var(--primary); margin:10px 0 6px 0; font-size:0.85rem;">DIFFERENTIAL LEUKOCYTE COUNT (DLC)</div>
-          <div class="grid-3">
-            <div class="form-group"><label>Neutrophils (%)</label><input type="text" id="fld_neut" value="58"></div>
-            <div class="form-group"><label>Lymphocytes (%)</label><input type="text" id="fld_lymph" value="32"></div>
-            <div class="form-group"><label>Monocytes (%)</label><input type="text" id="fld_mono" value="5"></div>
-            <div class="form-group"><label>Eosinophils (%)</label><input type="text" id="fld_eos" value="4"></div>
-            <div class="form-group"><label>Basophils (%)</label><input type="text" id="fld_baso" value="1"></div>
-          </div>
-          <div class="form-group"><label>Clinical Interpretation</label><textarea id="fld_interp" rows="2">Normal Complete Blood Count parameters. Red cell indices and differential leukocyte counts within physiological limits.</textarea></div>
-          <div class="form-group"><label>Pathologist Remarks</label><input type="text" id="fld_remarks" value="No hemoparasites or immature blast cells detected on peripheral blood smear."></div>
-        `;
-      } else if (t.includes('sugar') || t.includes('glucose') || t.includes('hba1c') || t.includes('diabet')) {
-        html = `
-          <div class="grid-3">
-            <div class="form-group"><label>Fasting Blood Sugar (FBS) (mg/dL)</label><input type="text" id="fld_fbs" value="98"></div>
-            <div class="form-group"><label>Post-Prandial Blood Sugar (PPBS) (mg/dL)</label><input type="text" id="fld_ppbs" value="135"></div>
-            <div class="form-group"><label>Random Blood Sugar (RBS) (mg/dL)</label><input type="text" id="fld_rbs" value="110"></div>
-            <div class="form-group"><label>Glycated Hemoglobin (HbA1c) (%)</label><input type="text" id="fld_hba1c" value="5.6"></div>
-          </div>
-          <div class="form-group"><label>Interpretation</label><textarea id="fld_interp" rows="2">Euglycemic status. Glycemic control is optimal within non-diabetic reference ranges.</textarea></div>
-          <div class="form-group"><label>Remarks</label><input type="text" id="fld_remarks" value="Fasting state verified. Patient advised routine healthy lifestyle maintenance."></div>
-        `;
-      } else if (t.includes('lipid') || t.includes('cholesterol')) {
-        html = `
-          <div class="grid-3">
-            <div class="form-group"><label>Total Cholesterol (mg/dL)</label><input type="text" id="fld_chol" value="175"></div>
-            <div class="form-group"><label>Triglycerides (mg/dL)</label><input type="text" id="fld_trig" value="120"></div>
-            <div class="form-group"><label>HDL Cholesterol (Good) (mg/dL)</label><input type="text" id="fld_hdl" value="52"></div>
-            <div class="form-group"><label>LDL Cholesterol (Bad) (mg/dL)</label><input type="text" id="fld_ldl" value="98"></div>
-            <div class="form-group"><label>VLDL Cholesterol (mg/dL)</label><input type="text" id="fld_vldl" value="24"></div>
-            <div class="form-group"><label>Non-HDL Cholesterol (mg/dL)</label><input type="text" id="fld_nonhdl" value="123"></div>
-          </div>
-          <div class="form-group"><label>Interpretation</label><textarea id="fld_interp" rows="2">Desirable cardiovascular lipid profile with good cardioprotective HDL level.</textarea></div>
-          <div class="form-group"><label>Remarks</label><input type="text" id="fld_remarks" value="12-hour overnight fasting specimen verified."></div>
-        `;
-      } else if (t.includes('liver') || t.includes('lft') || t.includes('hepatic')) {
-        html = `
-          <div class="grid-3">
-            <div class="form-group"><label>Bilirubin (Total) (mg/dL)</label><input type="text" id="fld_bili_tot" value="0.8"></div>
-            <div class="form-group"><label>Bilirubin (Direct) (mg/dL)</label><input type="text" id="fld_bili_dir" value="0.2"></div>
-            <div class="form-group"><label>Bilirubin (Indirect) (mg/dL)</label><input type="text" id="fld_bili_ind" value="0.6"></div>
-            <div class="form-group"><label>SGPT (ALT) (U/L)</label><input type="text" id="fld_alt" value="28"></div>
-            <div class="form-group"><label>SGOT (AST) (U/L)</label><input type="text" id="fld_ast" value="24"></div>
-            <div class="form-group"><label>Alkaline Phosphatase (ALP) (U/L)</label><input type="text" id="fld_alp" value="78"></div>
-            <div class="form-group"><label>Total Protein (g/dL)</label><input type="text" id="fld_prot" value="7.2"></div>
-            <div class="form-group"><label>Albumin (g/dL)</label><input type="text" id="fld_alb" value="4.2"></div>
-            <div class="form-group"><label>Globulin (g/dL)</label><input type="text" id="fld_glob" value="3.0"></div>
-            <div class="form-group"><label>A/G Ratio</label><input type="text" id="fld_ag_ratio" value="1.4"></div>
-          </div>
-          <div class="form-group"><label>Interpretation</label><textarea id="fld_interp" rows="2">Normal hepatic parenchymal and biliary enzyme parameters. Protein synthesis capacity preserved.</textarea></div>
-          <div class="form-group"><label>Remarks</label><input type="text" id="fld_remarks" value="Clear non-icteric serum sample evaluated."></div>
-        `;
-      } else if (t.includes('kidney') || t.includes('kft') || t.includes('renal') || t.includes('rft')) {
-        html = `
-          <div class="grid-3">
-            <div class="form-group"><label>Serum Creatinine (mg/dL)</label><input type="text" id="fld_creat" value="0.9"></div>
-            <div class="form-group"><label>Blood Urea (mg/dL)</label><input type="text" id="fld_urea" value="22"></div>
-            <div class="form-group"><label>BUN (Blood Urea Nitrogen) (mg/dL)</label><input type="text" id="fld_bun" value="10.3"></div>
-            <div class="form-group"><label>Serum Uric Acid (mg/dL)</label><input type="text" id="fld_uric" value="5.1"></div>
-            <div class="form-group"><label>Serum Sodium (mEq/L)</label><input type="text" id="fld_na" value="140"></div>
-            <div class="form-group"><label>Serum Potassium (mEq/L)</label><input type="text" id="fld_k" value="4.2"></div>
-            <div class="form-group"><label>Serum Chloride (mEq/L)</label><input type="text" id="fld_cl" value="102"></div>
-          </div>
-          <div class="form-group"><label>Interpretation</label><textarea id="fld_interp" rows="2">Normal glomerular filtration and renal clearance parameters. Serum electrolytes in balance.</textarea></div>
-          <div class="form-group"><label>Remarks</label><input type="text" id="fld_remarks" value="Estimated GFR > 90 mL/min/1.73m2."></div>
-        `;
-      } else if (t.includes('thyroid') || t.includes('tsh') || t.includes('t3') || t.includes('t4')) {
-        html = `
-          <div class="grid-3">
-            <div class="form-group"><label>TSH (Thyroid Stimulating Hormone) (uIU/mL)</label><input type="text" id="fld_tsh" value="2.35"></div>
-            <div class="form-group"><label>Total T3 (Triiodothyronine) (ng/dL)</label><input type="text" id="fld_t3" value="120"></div>
-            <div class="form-group"><label>Total T4 (Thyroxine) (ug/dL)</label><input type="text" id="fld_t4" value="8.4"></div>
-            <div class="form-group"><label>Free T3 (FT3) (pg/mL)</label><input type="text" id="fld_ft3" value="3.1"></div>
-            <div class="form-group"><label>Free T4 (FT4) (ng/dL)</label><input type="text" id="fld_ft4" value="1.2"></div>
-          </div>
-          <div class="form-group"><label>Interpretation</label><textarea id="fld_interp" rows="2">Euthyroid state. Thyroid stimulation and circulating free and total iodothyronines are within physiological limits.</textarea></div>
-          <div class="form-group"><label>Remarks</label><input type="text" id="fld_remarks" value="No primary or secondary thyroid dysfunction identified."></div>
-        `;
-      } else if (t.includes('urine') || t.includes('urinalysis')) {
-        html = `
-          <div style="font-weight:700; color:var(--primary); margin-bottom:6px; font-size:0.85rem;">PHYSICAL & CHEMICAL EXAMINATION</div>
-          <div class="grid-3">
-            <div class="form-group"><label>Color & Appearance</label><input type="text" id="fld_ucolor" value="Pale Yellow / Clear"></div>
-            <div class="form-group"><label>Specific Gravity</label><input type="text" id="fld_usg" value="1.018"></div>
-            <div class="form-group"><label>pH</label><input type="text" id="fld_uph" value="6.0"></div>
-            <div class="form-group"><label>Protein / Albumin</label><input type="text" id="fld_uprot" value="Nil / Negative"></div>
-            <div class="form-group"><label>Glucose / Sugar</label><input type="text" id="fld_ugluc" value="Negative"></div>
-            <div class="form-group"><label>Ketone Bodies</label><input type="text" id="fld_uket" value="Negative"></div>
-          </div>
-          <div style="font-weight:700; color:var(--primary); margin:10px 0 6px 0; font-size:0.85rem;">MICROSCOPIC EXAMINATION</div>
-          <div class="grid-3">
-            <div class="form-group"><label>Pus Cells (WBC) (/HPF)</label><input type="text" id="fld_upus" value="1-2 / HPF"></div>
-            <div class="form-group"><label>Red Blood Cells (RBC) (/HPF)</label><input type="text" id="fld_urbc" value="Nil / HPF"></div>
-            <div class="form-group"><label>Epithelial Cells (/HPF)</label><input type="text" id="fld_uepi" value="Few / HPF"></div>
-            <div class="form-group"><label>Casts & Crystals</label><input type="text" id="fld_ucast" value="None seen"></div>
-          </div>
-          <div class="form-group"><label>Interpretation</label><textarea id="fld_interp" rows="2">Routine urinalysis shows clear physical properties with absent proteinuria, glycosuria, or active inflammatory sediment.</textarea></div>
-          <div class="form-group"><label>Remarks</label><input type="text" id="fld_remarks" value="Specimen clean, mid-stream void. No signs of active urinary tract infection."></div>
-        `;
-      } else if (t.includes('electrolyte')) {
-        html = `
-          <div class="grid-3">
-            <div class="form-group"><label>Serum Sodium (Na+) (mEq/L)</label><input type="text" id="fld_na" value="140"></div>
-            <div class="form-group"><label>Serum Potassium (K+) (mEq/L)</label><input type="text" id="fld_k" value="4.2"></div>
-            <div class="form-group"><label>Serum Chloride (Cl-) (mEq/L)</label><input type="text" id="fld_cl" value="102"></div>
-            <div class="form-group"><label>Serum Bicarbonate (HCO3-) (mEq/L)</label><input type="text" id="fld_hco3" value="24"></div>
-            <div class="form-group"><label>Serum Calcium (Total) (mg/dL)</label><input type="text" id="fld_ca" value="9.4"></div>
-          </div>
-          <div class="form-group"><label>Interpretation</label><textarea id="fld_interp" rows="2">Electrolyte balance and acid-base status are within physiological equilibrium.</textarea></div>
-          <div class="form-group"><label>Remarks</label><input type="text" id="fld_remarks" value="Non-hemolyzed sample analyzed on ion-selective electrode (ISE)."></div>
-        `;
-      } else if (t.includes('esr') || t.includes('crp') || t.includes('blood group')) {
-        html = `
-          <div class="grid-3">
-            <div class="form-group"><label>ESR (Westergren 1st Hr) (mm/hr)</label><input type="text" id="fld_esr" value="12"></div>
-            <div class="form-group"><label>C-Reactive Protein (CRP) (mg/L)</label><input type="text" id="fld_crp" value="1.8"></div>
-            <div class="form-group"><label>ABO & Rh Blood Group</label><input type="text" id="fld_bg" value="O Positive (Rh+)"></div>
-          </div>
-          <div class="form-group"><label>Interpretation</label><textarea id="fld_interp" rows="2">Inflammatory markers are within normal limits. Blood grouping confirmed with forward and reverse typing.</textarea></div>
-          <div class="form-group"><label>Remarks</label><input type="text" id="fld_remarks" value="Negative for acute phase inflammatory reaction."></div>
-        `;
-      } else if (t.includes('x-ray') || t.includes('xray') || t.includes('imaging') || t.includes('radiology') || t.includes('chest')) {
-        html = `
-          <div class="grid-3">
-            <div class="form-group"><label>Examination View</label><input type="text" id="fld_xview" value="PA View / Standard Erect"></div>
-            <div class="form-group"><label>Lung Fields</label><input type="text" id="fld_xlungs" value="Clear bilateral lung fields. No consolidation or effusion."></div>
-            <div class="form-group"><label>Cardiac Silhouette</label><input type="text" id="fld_xheart" value="Normal cardiothoracic ratio (< 0.5)"></div>
-            <div class="form-group"><label>Costophrenic Angles</label><input type="text" id="fld_xcpa" value="Sharp and clear bilaterally"></div>
-            <div class="form-group"><label>Bony Thorax</label><input type="text" id="fld_xbone" value="Intact ribs and thoracic cage"></div>
-          </div>
-          <div class="form-group"><label>Radiological Impression</label><textarea id="fld_interp" rows="2">Normal Chest Radiograph (PA View). No acute cardiopulmonary pathology or active parenchymal infiltrate.</textarea></div>
-          <div class="form-group"><label>Radiologist Remarks</label><input type="text" id="fld_remarks" value="Clinically correlate if persistent respiratory symptoms."></div>
-        `;
-      } else if (t.includes('ecg')) {
-        html = `
-          <div class="grid-3">
-            <div class="form-group"><label>Heart Rate (bpm)</label><input type="text" id="fld_hr" value="72"></div>
-            <div class="form-group"><label>Rhythm</label><input type="text" id="fld_rhythm" value="Normal Sinus Rhythm"></div>
-            <div class="form-group"><label>PR Interval (ms)</label><input type="text" id="fld_pr" value="154"></div>
-          </div>
-          <div class="form-group"><label>Interpretation</label><textarea id="fld_interp" rows="2">Normal cardiac rhythm and axis. No acute ST-T wave ischemic changes or conduction delays detected.</textarea></div>
-          <div class="form-group"><label>Doctor Recommendation</label><input type="text" id="fld_remarks" value="Routine annual cardiac evaluation."></div>
-        `;
-      } else {
-        html = `
-          <div class="form-group"><label>Primary Diagnostic Result</label><input type="text" id="fld_res" value="Normal Diagnostic Parameters"></div>
-          <div class="form-group"><label>Clinical Observations</label><textarea id="fld_interp" rows="2">Patient test results lie within standard reference diagnostic ranges.</textarea></div>
-          <div class="form-group"><label>Pathologist Remarks</label><input type="text" id="fld_remarks" value="No pathological abnormality identified."></div>
-        `;
-      }
-
+      sections.forEach(sec => {
+        if (sections.length > 1) html += `<div style="font-weight:700; color:var(--primary); margin:10px 0 6px 0; font-size:0.85rem; text-transform:uppercase;">${hesc(sec)}</div>`;
+        html += findings ? '<div style="display:grid; grid-template-columns:1fr; gap:0;">' : '<div class="grid-3">';
+        prof.params.filter(p => p.section === sec).forEach(p => {
+          const label = paramLabel(p);
+          const val = (label in draft.values) ? draft.values[label] : p.def;
+          const ref = refFor(p);
+          html += `<div class="form-group">
+              <label>${hesc(label)}${(!findings && ref) ? ` <span style="display:block; font-weight:500; color:#94A3B8; font-size:0.72rem;">Ref: ${hesc(ref)}</span>` : ''}</label>
+              <input type="text" data-key="${hesc(label)}" value="${hesc(val)}" oninput="refreshFieldFlag(this)">
+              <div class="field-flag" style="font-size:0.72rem; font-weight:700; min-height:14px; margin-top:2px;"></div>
+            </div>`;
+        });
+        html += '</div>';
+      });
+      html += `<div class="form-group"><label>${hesc(prof.interpLabel)}</label><textarea id="fld_interp" rows="2"></textarea></div>
+               <div class="form-group"><label>${hesc(prof.remarksLabel)}</label><input type="text" id="fld_remarks"></div>`;
       container.innerHTML = html;
+      document.getElementById('fld_interp').value = draft.interp != null ? draft.interp : prof.defaultInterp;
+      document.getElementById('fld_remarks').value = draft.remarks != null ? draft.remarks : prof.defaultRemarks;
+      container.querySelectorAll('input[data-key]').forEach(refreshFieldFlag);
+      renderTestTabs();
+    }
+
+    function refreshFieldFlag(inp) {
+      const prof = labTests[activeTestIdx] && labTests[activeTestIdx].profile;
+      const box = inp.parentElement.querySelector('.field-flag');
+      if (!prof || !box || prof.layout === 'FINDINGS') return;
+      const p = prof.params.find(x => paramLabel(x) === inp.dataset.key);
+      const f = p ? labFlag(p, inp.value) : '';
+      box.textContent = (f && f !== 'Normal') ? '⚠ ' + f : '';
+      box.style.color = '#DC2626';
     }
 
     function clearFormFields() {
       document.querySelectorAll('#dynamicFormContainer input, #dynamicFormContainer textarea').forEach(i => i.value = '');
+      document.querySelectorAll('#dynamicFormContainer .field-flag').forEach(f => f.textContent = '');
     }
 
     function buildFormPayload() {
+      snapshotActiveDraft();
       const repId = 'REP-' + Math.floor(100000 + Math.random() * 900000);
       const b = currentBooking || DEFAULT_BOOKING;
-
-      const obsEle = document.getElementById('fld_interp');
-      const remEle = document.getElementById('fld_remarks');
-      const resEle = document.getElementById('fld_hb') || document.getElementById('fld_fbs') || document.getElementById('fld_chol') || document.getElementById('fld_tsh') || document.getElementById('fld_res');
+      const test = labTests[activeTestIdx];
+      const prof = test.profile;
+      const draft = testDrafts[activeTestIdx];
 
       let resolvedDocName = document.getElementById('lblDoctorName')?.textContent || b.doctorName;
       if (!resolvedDocName || resolvedDocName.toLowerCase().includes('attending')) resolvedDocName = localStorage.getItem('niramaya_last_booked_doctor_name') || 'Consulting Doctor';
@@ -1342,13 +1360,15 @@
       const pAge = ageGenStr.split('/')[0]?.trim() || b.patientAge || '28 Yrs';
       const pGender = ageGenStr.includes('Female') ? 'Female' : (b.patientGender || 'Male');
 
-      // Collect all dynamic test field inputs into testDataJson
+      // Only this test's own parameters go into its report (ordered as in the template)
       const dynamicInputs = {};
-      document.querySelectorAll('#dynamicFormContainer input, #dynamicFormContainer textarea').forEach(el => {
-        if (el.id) {
-          const lbl = el.closest('.form-group')?.querySelector('label')?.textContent || el.id;
-          dynamicInputs[lbl] = el.value;
-        }
+      const summary = [];
+      prof.params.forEach(p => {
+        const label = paramLabel(p);
+        const v = (draft.values[label] || '').trim();
+        if (!v) return;
+        dynamicInputs[label] = v;
+        if (summary.length < 3) summary.push(p.name + ': ' + v + (p.unit ? ' ' + p.unit : ''));
       });
 
       return {
@@ -1361,10 +1381,10 @@
         doctorId: b.doctorId || 'DOC10084',
         doctorName: resolvedDocName,
         department: resolvedDept,
-        testName: b.testName || 'Complete Blood Count (CBC)',
-        result: resEle ? resEle.value : 'Normal Clinical Limits',
-        observation: obsEle ? obsEle.value : 'Within normal limits',
-        remarks: remEle ? remEle.value : 'Cleared by Pathologist',
+        testName: test.name,
+        result: summary.join(' | ') || 'Normal Clinical Limits',
+        observation: draft.interp || '',
+        remarks: draft.remarks || '',
         testDataJson: JSON.stringify(dynamicInputs),
         reportFile: 'LabReport_' + (b.patientId || 'PT100842') + '_' + repId + '.pdf',
         uploadedBy: 'Senior Lab Technologist',
@@ -1376,6 +1396,8 @@
 
     async function submitLabReport(mode) {
       const payload = buildFormPayload();
+      const isLast = labTests.every((t, i) => i === activeTestIdx || testDrafts[i].saved);
+      payload.markComplete = isLast ? 'true' : 'false';
 
       try {
         await fetch('/api/lab/reports', {
@@ -1383,11 +1405,13 @@
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify(payload)
         });
-        await fetch('/api/lab/complete-test', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ bookingId: payload.bookingId })
-        });
+        if (isLast) {
+          await fetch('/api/lab/complete-test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ bookingId: payload.bookingId })
+          });
+        }
       } catch(e){}
 
       try {
@@ -1395,14 +1419,30 @@
         reports.unshift(payload);
         localStorage.setItem('niramaya_lab_reports', JSON.stringify(reports));
 
-        let localB = JSON.parse(localStorage.getItem('niramaya_lab_bookings') || '[]');
-        let item = localB.find(x => x.bookingId === payload.bookingId);
-        if (item) item.status = 'COMPLETED';
-        localStorage.setItem('niramaya_lab_bookings', JSON.stringify(localB));
+        if (isLast) {
+          let localB = JSON.parse(localStorage.getItem('niramaya_lab_bookings') || '[]');
+          let item = localB.find(x => x.bookingId === payload.bookingId);
+          if (item) item.status = 'COMPLETED';
+          localStorage.setItem('niramaya_lab_bookings', JSON.stringify(localB));
+        }
       } catch(e){}
 
+      testDrafts[activeTestIdx].saved = true;
+      const savedFile = 'Reports/' + payload.reportFile;
+
+      if (!isLast) {
+        const next = labTests.findIndex((t, i) => !testDrafts[i].saved);
+        const msg = document.getElementById('genStatusMsg');
+        msg.textContent = '✓ ' + payload.testName + ' report saved (' + savedFile + '). Continue with the next test.';
+        msg.style.display = 'block';
+        activeTestIdx = next;
+        renderDynamicFields();
+        return;
+      }
+
       closeGenerateModal();
-      alert('✓ Laboratory Report saved into JDBC Database & PDF generated automatically!\nFile: Reports/' + payload.reportFile);
+      const n = labTests.length;
+      alert('✓ ' + (n > 1 ? n + ' separate laboratory reports' : 'Laboratory Report') + ' saved into JDBC Database & PDF generated automatically!\nLast file: ' + savedFile);
       await fetchBookings();
       await fetchCompletedReports();
       switchTab('completed');
@@ -1410,28 +1450,71 @@
 
     function previewReportModal() {
       const p = buildFormPayload();
+      const test = labTests[activeTestIdx];
+      const prof = test.profile;
+      const values = JSON.parse(p.testDataJson);
+      const findings = prof.layout === 'FINDINGS';
+      const sections = [...new Set(prof.params.map(x => x.section))];
+      let rows = '';
+      sections.forEach(sec => {
+        const items = prof.params.filter(x => x.section === sec && (values[paramLabel(x)] || '') !== '');
+        if (!items.length) return;
+        rows += `<tr><td colspan="${findings ? 2 : 5}" style="background:#EEF2F7; color:${prof.accent}; font-weight:800; font-size:11px; letter-spacing:.6px; text-transform:uppercase; padding:6px 10px;">${hesc(sec)}</td></tr>`;
+        items.forEach(x => {
+          const v = values[paramLabel(x)];
+          if (findings) {
+            rows += `<tr><td style="padding:8px 10px; border-bottom:1px solid #E2E8F0;"><b>${hesc(x.name)}</b></td><td style="padding:8px 10px; border-bottom:1px solid #E2E8F0;">${hesc(v)}</td></tr>`;
+          } else {
+            const fl = labFlag(x, v); const bad = fl && fl !== 'Normal';
+            rows += `<tr>
+              <td style="padding:8px 10px; border-bottom:1px solid #E2E8F0;"><b>${hesc(x.name)}</b></td>
+              <td style="padding:8px 10px; border-bottom:1px solid #E2E8F0; font-weight:700; color:${bad ? '#DC2626' : '#0A4DA6'};">${hesc(v)}</td>
+              <td style="padding:8px 10px; border-bottom:1px solid #E2E8F0; color:#64748B;">${hesc(refFor(x) || '—')}</td>
+              <td style="padding:8px 10px; border-bottom:1px solid #E2E8F0; color:#64748B;">${hesc(x.unit || '—')}</td>
+              <td style="padding:8px 10px; border-bottom:1px solid #E2E8F0; font-weight:700; color:${bad ? '#DC2626' : '#16A34A'};">${fl || '—'}</td></tr>`;
+          }
+        });
+      });
+      if (!rows) rows = `<tr><td style="padding:12px; color:#64748B;">No result values entered yet.</td></tr>`;
+      const head = findings
+        ? '<th style="text-align:left; padding:8px 10px; width:32%;">Finding / Parameter</th><th style="text-align:left; padding:8px 10px;">Observation</th>'
+        : ['Parameter', 'Result', 'Reference', 'Unit', 'Flag'].map(h => `<th style="text-align:left; padding:8px 10px;">${h}</th>`).join('');
+
       const html = `
-        <div style="text-align:center; border-bottom:2px solid #0D6EFD; padding-bottom:12px; margin-bottom:16px;">
-          <h2 style="color:#0F2A4A; font-family:'Sora',sans-serif;">🏥 NIRAMAYA HOSPITALS</h2>
-          <p style="color:#0AB2A7; font-weight:700; font-size:12px; text-transform:uppercase;">Compassion. Care. Cure.</p>
-        </div>
-        <div style="background:#F1F5F9; padding:12px; border-radius:8px; display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:13px; margin-bottom:16px;">
-          <div><b>Report ID:</b> ${p.reportId}</div>
-          <div><b>Booking ID:</b> ${p.bookingId}</div>
-          <div><b>Patient ID:</b> ${p.patientId}</div>
-          <div><b>Patient Name:</b> ${p.patientName}</div>
-          <div><b>Doctor:</b> ${p.doctorName}</div>
-          <div><b>Date:</b> ${p.reportDate}</div>
-        </div>
-        <h4 style="color:#0D6EFD; margin-bottom:10px;">🧪 Test Name: ${p.testName}</h4>
-        <div style="background:#FAF5FF; padding:12px; border-radius:8px; font-size:13px; margin-bottom:16px;">
-          <b>Clinical Interpretation:</b> ${p.observation}
-        </div>
-        <div style="display:flex; justify-content:space-between; margin-top:24px; font-size:12px; border-top:1px solid #E2E8F0; padding-top:12px;">
-          <div><b>Technician:</b> ${p.uploadedBy}</div>
-          <div><b>Verified By:</b> ${p.verifiedBy}</div>
-        </div>
-      `;
+        <div style="border-top:6px solid ${prof.accent}; padding-top:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid ${prof.accent}; padding-bottom:12px; margin-bottom:16px;">
+            <div>
+              <h2 style="color:#0F2A4A; font-family:'Sora',sans-serif; margin:0;">🏥 NIRAMAYA HOSPITALS</h2>
+              <p style="color:#64748B; font-size:12px; margin:4px 0 0 0;">Department of ${hesc(prof.labSection)}</p>
+            </div>
+            <div style="text-align:right;">
+              <div style="color:${prof.accent}; font-weight:800; font-size:14px;">${hesc(prof.title)}</div>
+              <div style="font-size:12px; color:#475569;">Report ID: <b>${p.reportId}</b></div>
+              <div style="font-size:12px; color:#475569;">Date: <b>${p.reportDate}</b></div>
+            </div>
+          </div>
+          <div style="background:#F1F5F9; padding:12px; border-radius:8px; display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:13px; margin-bottom:16px;">
+            <div><b>Patient ID:</b> ${hesc(p.patientId)}</div>
+            <div><b>Booking ID:</b> ${hesc(p.bookingId)}</div>
+            <div><b>Patient Name:</b> ${hesc(p.patientName)}</div>
+            <div><b>Age / Gender:</b> ${hesc(p.patientAge)} / ${hesc(p.patientGender)}</div>
+            <div><b>Doctor:</b> ${hesc(p.doctorName)}</div>
+            <div><b>Specimen / Modality:</b> ${hesc(prof.specimen)}</div>
+          </div>
+          <h4 style="color:${prof.accent}; margin-bottom:10px;">🧪 Test Name: ${hesc(p.testName)}</h4>
+          <table style="width:100%; border-collapse:collapse; font-size:13px; margin-bottom:16px;">
+            <thead><tr style="background:#06306B; color:#fff; font-size:11px; text-transform:uppercase;">${head}</tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+          <div style="background:#FAF5FF; padding:12px; border-radius:8px; font-size:13px; margin-bottom:10px;">
+            <b>${hesc(prof.interpLabel)}:</b> ${hesc(p.observation)}
+          </div>
+          <div style="font-size:13px; color:#334155; margin-bottom:6px;"><b>${hesc(prof.remarksLabel)}:</b> ${hesc(p.remarks)}</div>
+          <div style="display:flex; justify-content:space-between; margin-top:24px; font-size:12px; border-top:1px solid #E2E8F0; padding-top:12px;">
+            <div><b>Technologist:</b> ${hesc(p.uploadedBy)}</div>
+            <div><b>Verified By:</b> ${hesc(p.verifiedBy)} — ${hesc(prof.verifierRole)}</div>
+          </div>
+        </div>`;
       document.getElementById('previewContainer').innerHTML = html;
       document.getElementById('previewModal').style.display = 'flex';
     }
@@ -2104,6 +2187,7 @@
     } catch(e){}
 
     window.onload = function() {
+      loadLabProfiles();
       fetchBookings();
       loadLabOnlineDoctors();
       renderLabInvoicesTable();
