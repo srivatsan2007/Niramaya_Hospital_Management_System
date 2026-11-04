@@ -34,8 +34,7 @@ public class PDFGenerator {
             saveHtmlFile(publicTargetHtml, htmlContent);
 
             // Generate authentic %PDF-1.4 binary file
-            List<String[]> rows = extractLabTableRows(report);
-            byte[] binaryPdfBytes = generateBinaryPdf(report, rows);
+            byte[] binaryPdfBytes = generateBinaryPdf(report, null);
             if (binaryPdfBytes.length > 0) {
                 saveBinaryFile(targetFile, binaryPdfBytes);
                 saveBinaryFile(publicTargetFile, binaryPdfBytes);
@@ -66,6 +65,8 @@ public class PDFGenerator {
     }
 
     public static String buildReportHTML(LabReport report, String parametersTable) {
+        LabReportTemplates.Profile prof = LabReportTemplates.resolve(report.getTestName());
+        String accent = prof.accent;
         String pId = report.getPatientId();
         String rId = report.getReportId();
         String bId = report.getBookingId();
@@ -84,35 +85,41 @@ public class PDFGenerator {
         }
         if (patName == null || patName.isEmpty() || patName.contains("Specialist")) patName = "Patient";
 
+        String obs = report.getObservation() != null && !report.getObservation().isEmpty() ? report.getObservation() : prof.defaultInterp;
+        String rem = report.getRemarks() != null && !report.getRemarks().isEmpty() ? report.getRemarks() : prof.defaultRemarks;
+        String table = parametersTable != null && !parametersTable.isEmpty() ? parametersTable : buildDynamicTable(report);
+        String h = LabReportTemplates.esc(prof.title);
+
         return "<!DOCTYPE html>\n" +
                "<html lang=\"en\">\n" +
                "<head>\n" +
                "  <meta charset=\"UTF-8\">\n" +
-               "  <title>Lab Report — " + rId + "</title>\n" +
+               "  <title>" + h + " — " + rId + "</title>\n" +
                "  <style>\n" +
+               "    :root { --accent: " + accent + "; }\n" +
                "    @media print { body { padding: 0; background: #fff; } .no-print { display: none !important; } .report-box { border: none !important; box-shadow: none !important; padding: 0 !important; } }\n" +
                "    body { font-family: 'Helvetica Neue', Arial, sans-serif; color: #0F2A4A; background: #F8FAFC; margin: 0; padding: 20px; }\n" +
-               "    .report-box { max-width: 800px; margin: 0 auto; background: #ffffff; border: 1.5px solid #CBD5E1; border-radius: 16px; padding: 36px; box-shadow: 0 10px 30px rgba(0,0,0,0.06); }\n" +
-               "    .header-table { width: 100%; border-bottom: 2px solid #0A4DA6; padding-bottom: 16px; margin-bottom: 24px; }\n" +
+               "    .report-box { max-width: 800px; margin: 0 auto; background: #ffffff; border: 1.5px solid #CBD5E1; border-top: 6px solid var(--accent); border-radius: 16px; padding: 36px; box-shadow: 0 10px 30px rgba(0,0,0,0.06); }\n" +
+               "    .header-table { width: 100%; border-bottom: 2px solid var(--accent); padding-bottom: 16px; margin-bottom: 24px; }\n" +
                "    .brand-title { font-size: 26px; font-weight: 800; color: #06306B; margin: 0; letter-spacing: -0.5px; }\n" +
                "    .brand-sub { font-size: 13px; color: #0AB2A7; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; margin-top: 4px; }\n" +
                "    .patient-card { background: #F1F5F9; border-radius: 12px; padding: 18px; margin-bottom: 24px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-size: 14px; }\n" +
-               "    .test-badge { background: #0A4DA6; color: #ffffff; display: inline-block; padding: 6px 16px; border-radius: 20px; font-weight: 700; font-size: 14px; margin-bottom: 18px; }\n" +
+               "    .test-badge { background: var(--accent); color: #ffffff; display: inline-block; padding: 6px 16px; border-radius: 20px; font-weight: 700; font-size: 14px; margin-bottom: 18px; }\n" +
                "    table.results-table { width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 14px; }\n" +
                "    table.results-table th { background: #06306B; color: #ffffff; text-align: left; padding: 10px 14px; font-size: 13px; font-weight: 700; text-transform: uppercase; }\n" +
                "    table.results-table td { padding: 12px 14px; border-bottom: 1px solid #E2E8F0; }\n" +
-               "    table.results-table tr:nth-child(even) td { background: #F8FAFC; }\n" +
-               "    .section-title { font-size: 15px; font-weight: 700; color: #06306B; margin-top: 18px; margin-bottom: 8px; border-left: 4px solid #0AB2A7; padding-left: 10px; }\n" +
+               "    table.results-table tr.sec td { background: #EEF2F7; color: var(--accent); font-weight: 800; font-size: 12px; letter-spacing: 0.6px; text-transform: uppercase; padding: 8px 14px; }\n" +
+               "    .section-title { font-size: 15px; font-weight: 700; color: #06306B; margin-top: 18px; margin-bottom: 8px; border-left: 4px solid var(--accent); padding-left: 10px; text-transform: uppercase; }\n" +
                "    .notes-box { background: #FAF5FF; border: 1px solid #E9D5FF; border-radius: 10px; padding: 14px; font-size: 13px; color: #581C87; margin-bottom: 24px; }\n" +
-               "    .signatures-row { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 36px; pt-4; border-top: 1px solid #E2E8F0; padding-top: 20px; }\n" +
+               "    .signatures-row { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 36px; border-top: 1px solid #E2E8F0; padding-top: 20px; }\n" +
                "    .sig-block { text-align: center; width: 200px; }\n" +
-               "    .sig-line { border-bottom: 1.5px solid #0F2A4A; margin-bottom: 6px; height: 40px; display: flex; align-items: flex-end; justify-content: center; font-style: italic; font-weight: 700; color: #0A4DA6; }\n" +
+               "    .sig-line { border-bottom: 1.5px solid #0F2A4A; margin-bottom: 6px; height: 40px; display: flex; align-items: flex-end; justify-content: center; font-style: italic; font-weight: 700; color: var(--accent); }\n" +
                "    .footer-note { text-align: center; font-size: 11px; color: #64748B; margin-top: 28px; border-top: 1px dashed #CBD5E1; padding-top: 12px; }\n" +
                "  </style>\n" +
                "</head>\n" +
                "<body>\n" +
                "  <div class=\"no-print\" style=\"max-width:800px; margin:0 auto 16px auto; display:flex; justify-content:space-between; align-items:center; background:#ffffff; padding:12px 20px; border-radius:12px; border:1px solid #CBD5E1;\">\n" +
-               "    <div style=\"font-weight:700; color:#06306B;\">📄 Niramaya Hospitals — Laboratory Test Report (" + rId + ")</div>\n" +
+               "    <div style=\"font-weight:700; color:#06306B;\">📄 Niramaya Hospitals — " + h + " (" + rId + ")</div>\n" +
                "    <button onclick=\"window.print()\" style=\"background:#0D6EFD; color:#ffffff; border:none; padding:8px 18px; border-radius:8px; font-weight:700; cursor:pointer; font-size:13px;\">🖨️ Save as PDF / Print</button>\n" +
                "  </div>\n" +
                "  <div class=\"report-box\">\n" +
@@ -121,10 +128,10 @@ public class PDFGenerator {
                "        <td>\n" +
                "          <div class=\"brand-title\">🏥 NIRAMAYA HOSPITALS</div>\n" +
                "          <div class=\"brand-sub\">Compassion. Care. Cure.</div>\n" +
-               "          <div style=\"font-size: 12px; color: #64748B; margin-top: 6px;\">Department of Diagnostic Pathology & Clinical Laboratories</div>\n" +
+               "          <div style=\"font-size: 12px; color: #64748B; margin-top: 6px;\">Department of " + LabReportTemplates.esc(prof.labSection) + "</div>\n" +
                "        </td>\n" +
                "        <td style=\"text-align: right;\">\n" +
-               "          <div style=\"font-size: 14px; font-weight: 800; color: #06306B;\">LABORATORY TEST REPORT</div>\n" +
+               "          <div style=\"font-size: 14px; font-weight: 800; color: var(--accent);\">" + h + "</div>\n" +
                "          <div style=\"font-size: 12px; color: #475569;\">Report ID: <b>" + rId + "</b></div>\n" +
                "          <div style=\"font-size: 12px; color: #475569;\">Booking ID: <b>" + bId + "</b></div>\n" +
                "          <div style=\"font-size: 12px; color: #475569;\">Report Date: <b>" + report.getReportDate() + "</b></div>\n" +
@@ -133,40 +140,40 @@ public class PDFGenerator {
                "    </table>\n" +
                "\n" +
                "    <div class=\"patient-card\">\n" +
-               "      <div><b>Patient Unique ID:</b> " + report.getPatientId() + "</div>\n" +
-               "      <div><b>Recommending Doctor:</b> " + report.getDoctorName() + "</div>\n" +
-               "      <div><b>Patient Name:</b> " + patName + "</div>\n" +
-               "      <div><b>Department:</b> " + report.getDepartment() + "</div>\n" +
+               "      <div><b>Patient Unique ID:</b> " + pId + "</div>\n" +
+               "      <div><b>Recommending Doctor:</b> " + LabReportTemplates.esc(report.getDoctorName()) + "</div>\n" +
+               "      <div><b>Patient Name:</b> " + LabReportTemplates.esc(patName) + "</div>\n" +
+               "      <div><b>Department:</b> " + LabReportTemplates.esc(report.getDepartment()) + "</div>\n" +
                "      <div><b>Age / Gender:</b> " + report.getPatientAge() + " / " + report.getPatientGender() + "</div>\n" +
-               "      <div><b>Sample Status:</b> <span style=\"color: #00C853; font-weight: 700;\">Verified & Processed</span></div>\n" +
+               "      <div><b>Specimen / Modality:</b> " + LabReportTemplates.esc(prof.specimen) + "</div>\n" +
                "    </div>\n" +
                "\n" +
-               "    <div class=\"test-badge\">🧪 Diagnostic Test: " + report.getTestName() + "</div>\n" +
+               "    <div class=\"test-badge\">🧪 Diagnostic Test: " + LabReportTemplates.esc(report.getTestName()) + "</div>\n" +
                "\n" +
-               "    " + (parametersTable != null && !parametersTable.isEmpty() ? parametersTable : buildDynamicTable(report)) + "\n" +
+               "    " + table + "\n" +
                "\n" +
-               "    <div class=\"section-title\">CLINICAL INTERPRETATION</div>\n" +
-               "    <div class=\"notes-box\">" + (report.getObservation() != null ? report.getObservation() : "All observed physiological values lie within normal diagnostic reference intervals.") + "</div>\n" +
+               "    <div class=\"section-title\">" + LabReportTemplates.esc(prof.interpLabel) + "</div>\n" +
+               "    <div class=\"notes-box\">" + LabReportTemplates.esc(obs) + "</div>\n" +
                "\n" +
-               "    <div class=\"section-title\">PATHOLOGIST REMARKS</div>\n" +
-               "    <div style=\"font-size: 13px; color: #334155; margin-bottom: 24px;\">" + (report.getRemarks() != null ? report.getRemarks() : "No pathological abnormalities identified. Follow up as advised by attending physician.") + "</div>\n" +
+               "    <div class=\"section-title\">" + LabReportTemplates.esc(prof.remarksLabel) + "</div>\n" +
+               "    <div style=\"font-size: 13px; color: #334155; margin-bottom: 24px;\">" + LabReportTemplates.esc(rem) + "</div>\n" +
                "\n" +
                "    <div class=\"signatures-row\">\n" +
                "      <div class=\"sig-block\">\n" +
-               "        <div class=\"sig-line\">" + report.getUploadedBy() + "</div>\n" +
-               "        <div style=\"font-size: 11px; font-weight: 700; color: #475569;\">Laboratory Technician</div>\n" +
-               "        <div style=\"font-size: 10px; color: #94A3B8;\">Niramaya Clinical Labs</div>\n" +
+               "        <div class=\"sig-line\">" + LabReportTemplates.esc(report.getUploadedBy()) + "</div>\n" +
+               "        <div style=\"font-size: 11px; font-weight: 700; color: #475569;\">Technologist</div>\n" +
+               "        <div style=\"font-size: 10px; color: #94A3B8;\">" + LabReportTemplates.esc(prof.labSection) + "</div>\n" +
                "      </div>\n" +
                "\n" +
                "      <div style=\"text-align: center;\">\n" +
-               "        <div style=\"width: 70px; height: 70px; border: 2px dashed #0AB2A7; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 800; color: #0AB2A7; margin: 0 auto 4px auto;\">SEAL<br>VERIFIED</div>\n" +
+               "        <div style=\"width: 70px; height: 70px; border: 2px dashed var(--accent); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 800; color: var(--accent); margin: 0 auto 4px auto; text-align: center;\">SEAL<br>VERIFIED</div>\n" +
                "        <div style=\"font-size: 9px; color: #64748B;\">QR: " + rId + "</div>\n" +
                "      </div>\n" +
                "\n" +
                "      <div class=\"sig-block\">\n" +
-               "        <div class=\"sig-line\">" + report.getVerifiedBy() + "</div>\n" +
-               "        <div style=\"font-size: 11px; font-weight: 700; color: #475569;\">Chief Pathologist</div>\n" +
-               "        <div style=\"font-size: 10px; color: #94A3B8;\">MD Pathology (Niramaya)</div>\n" +
+               "        <div class=\"sig-line\">" + LabReportTemplates.esc(report.getVerifiedBy()) + "</div>\n" +
+               "        <div style=\"font-size: 11px; font-weight: 700; color: #475569;\">" + LabReportTemplates.esc(prof.verifierRole) + "</div>\n" +
+               "        <div style=\"font-size: 10px; color: #94A3B8;\">Niramaya Hospitals</div>\n" +
                "      </div>\n" +
                "    </div>\n" +
                "\n" +
@@ -186,184 +193,79 @@ public class PDFGenerator {
                 .replace("₹", "Rs.").replaceAll("[^\\x20-\\x7E]", " ");
     }
 
+    /** Flat view of the result rows (parameter, value, reference, unit, flag) for this report's own test template. */
     public static List<String[]> extractLabTableRows(LabReport report) {
         List<String[]> rows = new ArrayList<>();
-        String json = report.getTestDataJson();
-        if (json != null && json.trim().startsWith("{") && json.length() > 5) {
-            Map<String, String> data = parseJsonFlatPdf(json);
-            for (Map.Entry<String, String> e : data.entrySet()) {
-                String key = e.getKey().trim();
-                String val = e.getValue() != null ? e.getValue().trim() : "";
-                if (key.equalsIgnoreCase("Reference Range") || key.equalsIgnoreCase("Clinical Interpretation")
-                        || key.equalsIgnoreCase("Pathologist Remarks") || key.equalsIgnoreCase("Interpretation")
-                        || key.equalsIgnoreCase("Remarks") || key.equalsIgnoreCase("Doctor Recommendation")
-                        || key.equalsIgnoreCase("Radiological Impression") || val.isEmpty()) {
-                    continue;
-                }
-                String param = key;
-                String unit = "";
-                if (param.contains("(") && param.endsWith(")")) {
-                    int pIdx = param.lastIndexOf("(");
-                    unit = param.substring(pIdx + 1, param.length() - 1).trim();
-                    param = param.substring(0, pIdx).trim();
-                }
-                String refRange = resolveStandardReference(param, unit);
-                String flag = evaluateClinicalFlag(param, val, refRange);
-                rows.add(new String[]{param, val, refRange, unit, flag});
-            }
-        }
-
-        if (rows.isEmpty()) {
-            String test = (report.getTestName() != null ? report.getTestName().toLowerCase() : "");
-            if (test.contains("cbc") || test.contains("blood count") || test.contains("hemogram")) {
-                rows.add(new String[]{"Hemoglobin (Hb)", "14.2", "13.0 - 17.5", "g/dL", "Normal"});
-                rows.add(new String[]{"Total Leukocyte Count (WBC)", "7,500", "4,500 - 11,000", "/mcL", "Normal"});
-                rows.add(new String[]{"RBC Count", "4.80", "4.50 - 5.90", "million/mcL", "Normal"});
-                rows.add(new String[]{"Platelet Count", "280,000", "150,000 - 450,000", "/mcL", "Normal"});
-                rows.add(new String[]{"Packed Cell Volume (PCV)", "42.5", "40.0 - 50.0", "%", "Normal"});
-                rows.add(new String[]{"Mean Corpuscular Volume (MCV)", "88.0", "80.0 - 96.0", "fL", "Normal"});
-                rows.add(new String[]{"MCH", "29.5", "27.0 - 33.0", "pg", "Normal"});
-                rows.add(new String[]{"MCHC", "33.8", "32.0 - 36.0", "g/dL", "Normal"});
-                rows.add(new String[]{"Neutrophils", "58", "40 - 70", "%", "Normal"});
-                rows.add(new String[]{"Lymphocytes", "32", "20 - 40", "%", "Normal"});
-                rows.add(new String[]{"Monocytes", "5", "2 - 8", "%", "Normal"});
-                rows.add(new String[]{"Eosinophils", "4", "1 - 6", "%", "Normal"});
-                rows.add(new String[]{"Basophils", "1", "0 - 1", "%", "Normal"});
-            } else if (test.contains("sugar") || test.contains("glucose") || test.contains("hba1c") || test.contains("diabet")) {
-                rows.add(new String[]{"Fasting Blood Sugar (FBS)", "98", "70 - 99", "mg/dL", "Normal"});
-                rows.add(new String[]{"Post-Prandial Blood Sugar (PPBS)", "135", "< 140", "mg/dL", "Normal"});
-                rows.add(new String[]{"Random Blood Sugar (RBS)", "110", "70 - 140", "mg/dL", "Normal"});
-                rows.add(new String[]{"Glycated Hemoglobin (HbA1c)", "5.6", "< 5.7", "%", "Normal"});
-            } else if (test.contains("lipid") || test.contains("cholesterol")) {
-                rows.add(new String[]{"Total Cholesterol", "175", "< 200 (Desirable)", "mg/dL", "Normal"});
-                rows.add(new String[]{"Triglycerides", "120", "< 150 (Normal)", "mg/dL", "Normal"});
-                rows.add(new String[]{"HDL Cholesterol (Good)", "52", "> 40", "mg/dL", "Normal"});
-                rows.add(new String[]{"LDL Cholesterol (Bad)", "98", "< 100 (Optimal)", "mg/dL", "Normal"});
-                rows.add(new String[]{"VLDL Cholesterol", "24", "10 - 30", "mg/dL", "Normal"});
-                rows.add(new String[]{"Non-HDL Cholesterol", "123", "< 130", "mg/dL", "Normal"});
-            } else if (test.contains("liver") || test.contains("lft") || test.contains("hepatic")) {
-                rows.add(new String[]{"Bilirubin (Total)", "0.8", "0.2 - 1.2", "mg/dL", "Normal"});
-                rows.add(new String[]{"Bilirubin (Direct)", "0.2", "0.0 - 0.3", "mg/dL", "Normal"});
-                rows.add(new String[]{"Bilirubin (Indirect)", "0.6", "0.2 - 0.8", "mg/dL", "Normal"});
-                rows.add(new String[]{"SGPT (ALT)", "28", "7 - 55", "U/L", "Normal"});
-                rows.add(new String[]{"SGOT (AST)", "24", "8 - 48", "U/L", "Normal"});
-                rows.add(new String[]{"Alkaline Phosphatase (ALP)", "78", "44 - 147", "U/L", "Normal"});
-                rows.add(new String[]{"Total Protein", "7.2", "6.0 - 8.3", "g/dL", "Normal"});
-                rows.add(new String[]{"Albumin", "4.4", "3.5 - 5.2", "g/dL", "Normal"});
-                rows.add(new String[]{"Globulin", "2.8", "2.0 - 3.5", "g/dL", "Normal"});
-                rows.add(new String[]{"A/G Ratio", "1.57", "1.2 - 2.2", "Ratio", "Normal"});
-            } else if (test.contains("kidney") || test.contains("kft") || test.contains("renal") || test.contains("rft")) {
-                rows.add(new String[]{"Serum Creatinine", "0.9", "0.7 - 1.3", "mg/dL", "Normal"});
-                rows.add(new String[]{"Blood Urea", "24", "15 - 40", "mg/dL", "Normal"});
-                rows.add(new String[]{"Blood Urea Nitrogen (BUN)", "18", "7 - 20", "mg/dL", "Normal"});
-                rows.add(new String[]{"Uric Acid", "5.1", "3.5 - 7.2", "mg/dL", "Normal"});
-                rows.add(new String[]{"Sodium (Na+)", "140", "136 - 145", "mEq/L", "Normal"});
-                rows.add(new String[]{"Potassium (K+)", "4.2", "3.5 - 5.1", "mEq/L", "Normal"});
-                rows.add(new String[]{"Chloride (Cl-)", "102", "98 - 107", "mEq/L", "Normal"});
-            } else if (test.contains("thyroid") || test.contains("tsh")) {
-                rows.add(new String[]{"Thyroid Stimulating Hormone (TSH)", "2.35", "0.40 - 4.00", "uIU/mL", "Normal"});
-                rows.add(new String[]{"Free Triiodothyronine (FT3)", "3.1", "2.3 - 4.2", "pg/mL", "Normal"});
-                rows.add(new String[]{"Free Thyroxine (FT4)", "1.2", "0.8 - 1.8", "ng/dL", "Normal"});
-                rows.add(new String[]{"Total T3", "120", "80 - 200", "ng/dL", "Normal"});
-                rows.add(new String[]{"Total T4", "8.4", "5.0 - 12.0", "ug/dL", "Normal"});
-            } else if (test.contains("urine") || test.contains("urinalysis")) {
-                rows.add(new String[]{"Color & Appearance", "Pale Yellow, Clear", "Pale Yellow, Clear", "Visual", "Normal"});
-                rows.add(new String[]{"Specific Gravity", "1.018", "1.005 - 1.030", "Index", "Normal"});
-                rows.add(new String[]{"pH", "6.0", "4.6 - 8.0", "pH", "Normal"});
-                rows.add(new String[]{"Urine Protein (Albumin)", "Nil (Negative)", "Negative", "Qualitative", "Normal"});
-                rows.add(new String[]{"Urine Sugar (Glucose)", "Nil (Negative)", "Negative", "Qualitative", "Normal"});
-                rows.add(new String[]{"Ketone Bodies", "Nil (Negative)", "Negative", "Qualitative", "Normal"});
-                rows.add(new String[]{"Pus Cells (Leukocytes)", "1 - 2", "0 - 5", "/HPF", "Normal"});
-                rows.add(new String[]{"Red Blood Cells (RBCs)", "Nil", "0 - 2", "/HPF", "Normal"});
-                rows.add(new String[]{"Epithelial Cells", "1 - 2", "0 - 5", "/HPF", "Normal"});
-            } else if (test.contains("electrolyte")) {
-                rows.add(new String[]{"Sodium (Na+)", "140", "136 - 145", "mEq/L", "Normal"});
-                rows.add(new String[]{"Potassium (K+)", "4.2", "3.5 - 5.1", "mEq/L", "Normal"});
-                rows.add(new String[]{"Chloride (Cl-)", "102", "98 - 107", "mEq/L", "Normal"});
-                rows.add(new String[]{"Bicarbonate (HCO3-)", "25", "22 - 29", "mEq/L", "Normal"});
-            } else {
-                rows.add(new String[]{report.getTestName() + " Finding", report.getResult() != null ? report.getResult() : "Normal Clinical Limits", "Standard Diagnostic Reference", "Metric", "Normal"});
+        for (LabReportTemplates.Section sec : LabReportTemplates.buildSections(report)) {
+            for (LabReportTemplates.Row r : sec.rows) {
+                rows.add(new String[]{r.param, r.value, r.reference, r.unit, r.flag});
             }
         }
         return rows;
     }
 
-    private static String resolveStandardReference(String param, String unit) {
-        String p = param.toLowerCase();
-        if (p.contains("hemoglobin") || p.contains("hb")) return "13.0 - 17.5";
-        if (p.contains("wbc") || p.contains("leukocyte")) return "4,500 - 11,000";
-        if (p.contains("rbc")) return "4.50 - 5.90";
-        if (p.contains("platelet")) return "150,000 - 450,000";
-        if (p.contains("hematocrit") || p.contains("hct") || p.contains("pcv")) return "40.0 - 50.0";
-        if (p.contains("mcv")) return "80.0 - 96.0";
-        if (p.contains("fasting") || p.contains("fbs")) return "70 - 99";
-        if (p.contains("post-prandial") || p.contains("ppbs")) return "< 140";
-        if (p.contains("hba1c")) return "< 5.7";
-        if (p.contains("cholesterol")) return "< 200 (Desirable)";
-        if (p.contains("triglyceride")) return "< 150 (Normal)";
-        if (p.contains("hdl")) return "> 40";
-        if (p.contains("ldl")) return "< 100 (Optimal)";
-        if (p.contains("creatinine")) return "0.7 - 1.3";
-        if (p.contains("urea")) return "15 - 40";
-        if (p.contains("uric acid")) return "3.5 - 7.2";
-        if (p.contains("tsh")) return "0.40 - 4.00";
-        if (p.contains("bilirubin")) return "0.2 - 1.2";
-        if (p.contains("sgpt") || p.contains("alt")) return "7 - 55";
-        if (p.contains("sgot") || p.contains("ast")) return "8 - 48";
-        if (p.contains("sodium")) return "136 - 145";
-        if (p.contains("potassium")) return "3.5 - 5.1";
-        if (p.contains("chloride")) return "98 - 107";
-        return "Within Standard Reference Limits";
-    }
-
-    private static String evaluateClinicalFlag(String param, String val, String refRange) {
-        if (val == null || val.isEmpty()) return "Normal";
-        try {
-            String cleanVal = val.replaceAll("[^0-9.]", "");
-            if (cleanVal.isEmpty()) return "Normal";
-            double d = Double.parseDouble(cleanVal);
-            if (refRange.contains("-")) {
-                String[] parts = refRange.split("-");
-                double low = Double.parseDouble(parts[0].replaceAll("[^0-9.]", ""));
-                double high = Double.parseDouble(parts[1].replaceAll("[^0-9.]", ""));
-                if (d < low) return "Low";
-                if (d > high) return "High";
-            } else if (refRange.startsWith("<")) {
-                double max = Double.parseDouble(refRange.replaceAll("[^0-9.]", ""));
-                if (d > max) return "High";
-            } else if (refRange.startsWith(">")) {
-                double min = Double.parseDouble(refRange.replaceAll("[^0-9.]", ""));
-                if (d < min) return "Low";
-            }
-        } catch (Exception ignored) {}
-        return "Normal";
-    }
-
+    /** HTML results table; the columns and groups depend on the report type (measurements vs findings). */
     public static String buildDynamicTable(LabReport report) {
-        List<String[]> rows = extractLabTableRows(report);
+        LabReportTemplates.Profile prof = LabReportTemplates.resolve(report.getTestName());
+        List<LabReportTemplates.Section> sections = LabReportTemplates.buildSections(report);
+        boolean findings = prof.isFindings();
+        int cols = findings ? 2 : 5;
         StringBuilder sb = new StringBuilder();
-        sb.append("<table class=\"results-table\">\n")
-          .append("  <thead><tr><th>Parameter / Investigation</th><th>Observed Result</th><th>Reference Range</th><th>Unit</th><th>Diagnostic Flag</th></tr></thead>\n")
-          .append("  <tbody>\n");
-        for (String[] r : rows) {
-            String param = r[0];
-            String val = r[1];
-            String ref = r[2];
-            String unit = r[3];
-            String flag = r[4];
-            String flagColor = "Normal".equalsIgnoreCase(flag) ? "#16A34A" : "#DC2626";
-            String flagBg = "Normal".equalsIgnoreCase(flag) ? "#DCFCE7" : "#FEE2E2";
-
-            sb.append("    <tr>\n")
-              .append("      <td><b>").append(param).append("</b></td>\n")
-              .append("      <td><b style=\"color:#0A4DA6;\">").append(val).append("</b></td>\n")
-              .append("      <td>").append(ref).append("</td>\n")
-              .append("      <td>").append(unit).append("</td>\n")
-              .append("      <td><span style=\"background:").append(flagBg).append("; color:").append(flagColor).append("; font-weight:700; padding:2px 8px; border-radius:12px; font-size:12px;\">").append(flag).append("</span></td>\n")
-              .append("    </tr>\n");
+        sb.append("<table class=\"results-table\">\n  <thead><tr>");
+        if (findings) {
+            sb.append("<th style=\"width:32%\">Finding / Parameter</th><th>Observation</th>");
+        } else {
+            sb.append("<th>Parameter / Investigation</th><th>Observed Result</th><th>Reference Range</th><th>Unit</th><th>Flag</th>");
+        }
+        sb.append("</tr></thead>\n  <tbody>\n");
+        for (LabReportTemplates.Section sec : sections) {
+            sb.append("    <tr class=\"sec\"><td colspan=\"").append(cols).append("\">").append(LabReportTemplates.esc(sec.title)).append("</td></tr>\n");
+            for (LabReportTemplates.Row r : sec.rows) {
+                sb.append("    <tr>\n      <td><b>").append(LabReportTemplates.esc(r.param)).append("</b></td>\n");
+                if (findings) {
+                    sb.append("      <td>").append(LabReportTemplates.esc(r.value)).append("</td>\n");
+                } else {
+                    boolean normal = "Normal".equalsIgnoreCase(r.flag);
+                    String flagCell = r.flag == null || r.flag.isEmpty() ? "&mdash;"
+                            : "<span style=\"background:" + (normal ? "#DCFCE7" : "#FEE2E2") + "; color:" + (normal ? "#16A34A" : "#DC2626")
+                              + "; font-weight:700; padding:2px 8px; border-radius:12px; font-size:12px;\">" + LabReportTemplates.esc(r.flag) + "</span>";
+                    boolean abnormal = !normal && r.flag != null && !r.flag.isEmpty();
+                    sb.append("      <td><b style=\"color:").append(abnormal ? "#DC2626" : "#0A4DA6").append(";\">").append(LabReportTemplates.esc(r.value)).append("</b></td>\n")
+                      .append("      <td>").append(LabReportTemplates.esc(r.reference.isEmpty() ? "—" : r.reference)).append("</td>\n")
+                      .append("      <td>").append(LabReportTemplates.esc(r.unit.isEmpty() ? "—" : r.unit)).append("</td>\n")
+                      .append("      <td>").append(flagCell).append("</td>\n");
+                }
+                sb.append("    </tr>\n");
+            }
         }
         sb.append("  </tbody>\n</table>");
         return sb.toString();
+    }
+
+    private static String fmt(double v) {
+        return String.format(Locale.US, "%.1f", v);
+    }
+
+    private static String trunc(String s, int max) {
+        if (s == null) return "";
+        return s.length() <= max ? s : s.substring(0, Math.max(0, max - 2)) + "..";
+    }
+
+    /** Word-wraps text to lines of at most {@code width} characters. */
+    private static List<String> wrap(String text, int width) {
+        List<String> out = new ArrayList<>();
+        if (text == null || text.trim().isEmpty()) { out.add(""); return out; }
+        StringBuilder line = new StringBuilder();
+        for (String word : text.trim().split("\\s+")) {
+            if (line.length() > 0 && line.length() + 1 + word.length() > width) {
+                out.add(line.toString());
+                line.setLength(0);
+            }
+            if (line.length() > 0) line.append(' ');
+            line.append(word);
+        }
+        if (line.length() > 0) out.add(line.toString());
+        return out;
     }
 
     public static byte[] generateBinaryPdf(LabReport report, List<String[]> rows) {
@@ -381,72 +283,116 @@ public class PDFGenerator {
             String remarks = report.getRemarks() != null ? report.getRemarks() : "Sample analyzed in automated diagnostic analyzer. No pathology detected.";
             String verifiedBy = report.getVerifiedBy() != null ? report.getVerifiedBy() : "Chief Pathologist (MD, Pathology)";
 
+            LabReportTemplates.Profile prof = LabReportTemplates.resolve(testName);
+            List<LabReportTemplates.Section> sections = LabReportTemplates.buildSections(report);
+            double[] ac = LabReportTemplates.accentRgb(prof);
+            String acRg = String.format(Locale.US, "%.3f %.3f %.3f", ac[0], ac[1], ac[2]);
+            boolean findings = prof.isFindings();
+            String uploadedBy = report.getUploadedBy() != null ? report.getUploadedBy() : "Laboratory Technologist";
+            if (obs.trim().isEmpty()) obs = prof.defaultInterp;
+            if (remarks.trim().isEmpty()) remarks = prof.defaultRemarks;
+
             StringBuilder stream = new StringBuilder();
-            stream.append("0.04 0.25 0.55 rg\n40 790 515 3 re f\n");
+            stream.append(acRg).append(" rg\n40 790 515 3 re f\n");
             stream.append("BT /F2 16 Tf 0.04 0.19 0.42 rg 40 805 Td (NIRAMAYA HOSPITALS) Tj ET\n");
-            stream.append("BT /F1 8 Tf 0.4 0.45 0.52 rg 40 796 Td (Accredited Multispeciality Tertiary Care Hospital | ISO 9001:2015 Certified) Tj ET\n");
-            stream.append("BT /F2 12 Tf 0.04 0.19 0.42 rg 380 805 Td (LABORATORY REPORT) Tj ET\n");
-            stream.append("BT /F1 8 Tf 0.3 0.35 0.4 rg 380 795 Td (Report ID: ").append(escapePdf(rId)).append(") Tj ET\n");
-            stream.append("BT /F1 8 Tf 0.3 0.35 0.4 rg 380 786 Td (Date: ").append(escapePdf(repDate)).append(") Tj ET\n");
+            stream.append("BT /F1 8 Tf 0.4 0.45 0.52 rg 40 796 Td (").append(escapePdf("Dept. of " + prof.labSection + " | ISO 9001:2015 Certified")).append(") Tj ET\n");
+            stream.append("BT /F2 10 Tf ").append(acRg).append(" rg 340 805 Td (").append(escapePdf(prof.title)).append(") Tj ET\n");
+            stream.append("BT /F1 8 Tf 0.3 0.35 0.4 rg 340 795 Td (Report ID: ").append(escapePdf(rId)).append(") Tj ET\n");
+            stream.append("BT /F1 8 Tf 0.3 0.35 0.4 rg 340 786 Td (Date: ").append(escapePdf(repDate)).append(") Tj ET\n");
 
             // Patient Metadata Box
             stream.append("0.95 0.96 0.98 rg 40 710 515 65 re f\n");
             stream.append("0.8 0.85 0.9 RG 0.8 w 40 710 515 65 re S\n");
-
             stream.append("BT /F2 9 Tf 0.1 0.15 0.25 rg 50 758 Td (Patient ID: ) Tj /F1 9 Tf (").append(escapePdf(pId)).append(") Tj ET\n");
             stream.append("BT /F2 9 Tf 0.1 0.15 0.25 rg 300 758 Td (Referring Doctor: ) Tj /F1 9 Tf (").append(escapePdf(docName)).append(") Tj ET\n");
             stream.append("BT /F2 9 Tf 0.1 0.15 0.25 rg 50 740 Td (Patient Name: ) Tj /F1 9 Tf (").append(escapePdf(pName)).append(") Tj ET\n");
             stream.append("BT /F2 9 Tf 0.1 0.15 0.25 rg 300 740 Td (Department: ) Tj /F1 9 Tf (").append(escapePdf(dept)).append(") Tj ET\n");
             stream.append("BT /F2 9 Tf 0.1 0.15 0.25 rg 50 722 Td (Age / Gender: ) Tj /F1 9 Tf (").append(escapePdf(ageGender)).append(") Tj ET\n");
-            stream.append("BT /F2 9 Tf 0.1 0.15 0.25 rg 300 722 Td (Status: ) Tj /F2 9 Tf 0.05 0.6 0.2 rg (Verified Ready) Tj ET\n");
+            stream.append("BT /F2 9 Tf 0.1 0.15 0.25 rg 300 722 Td (Specimen: ) Tj /F1 9 Tf (").append(escapePdf(trunc(prof.specimen, 48))).append(") Tj ET\n");
 
-            // Test Title
-            stream.append("0.04 0.3 0.65 rg 40 680 515 20 re f\n");
-            stream.append("BT /F2 10 Tf 1 1 1 rg 50 686 Td (Diagnostic Investigation: ").append(escapePdf(testName)).append(") Tj ET\n");
+            // Test title band
+            stream.append(acRg).append(" rg 40 680 515 20 re f\n");
+            stream.append("BT /F2 10 Tf 1 1 1 rg 50 686 Td (Diagnostic Investigation: ").append(escapePdf(trunc(testName, 80))).append(") Tj ET\n");
 
-            // Table Header
+            // Table header (columns depend on the report type)
             stream.append("0.9 0.93 0.97 rg 40 655 515 18 re f\n");
-            stream.append("BT /F2 8 Tf 0.05 0.2 0.45 rg 45 660 Td (INVESTIGATION / PARAMETER) Tj 220 660 Td (OBSERVED RESULT) Tj 340 660 Td (REFERENCE RANGE) Tj 450 660 Td (UNIT) Tj 505 660 Td (FLAG) Tj ET\n");
+            if (findings) {
+                stream.append("BT /F2 8 Tf 0.05 0.2 0.45 rg 45 660 Td (FINDING / PARAMETER) Tj 200 660 Td (OBSERVATION) Tj ET\n");
+            } else {
+                stream.append("BT /F2 8 Tf 0.05 0.2 0.45 rg 45 660 Td (INVESTIGATION / PARAMETER) Tj 220 660 Td (OBSERVED RESULT) Tj 340 660 Td (REFERENCE RANGE) Tj 450 660 Td (UNIT) Tj 505 660 Td (FLAG) Tj ET\n");
+            }
 
-            int y = 640;
-            if (rows != null) {
-                for (String[] row : rows) {
-                    if (y < 130) break;
-                    stream.append("0.92 0.94 0.96 RG 0.5 w 40 ").append(y - 3).append(" 515 0 re S\n");
-                    String param = row.length > 0 ? row[0] : "";
-                    String res = row.length > 1 ? row[1] : "";
-                    String ref = row.length > 2 ? row[2] : "";
-                    String unit = row.length > 3 ? row[3] : "";
-                    String flag = row.length > 4 ? row[4] : "Normal";
+            // Pre-compute how many text lines the table needs so that it always fits on the page
+            int wrapAt = 78;
+            int lines = 0;
+            for (LabReportTemplates.Section sec : sections) {
+                lines++;
+                for (LabReportTemplates.Row r : sec.rows) lines += findings ? wrap(r.value, wrapAt).size() : 1;
+            }
+            int tableBottom = 215;
+            double rowH = Math.max(9, Math.min(15, (640.0 - tableBottom) / Math.max(1, lines)));
 
-                    stream.append("BT /F2 8 Tf 0.1 0.15 0.2 rg 45 ").append(y).append(" Td (").append(escapePdf(param)).append(") Tj ET\n");
-                    stream.append("BT /F2 8 Tf 0.04 0.3 0.65 rg 220 ").append(y).append(" Td (").append(escapePdf(res)).append(") Tj ET\n");
-                    stream.append("BT /F1 8 Tf 0.3 0.35 0.4 rg 340 ").append(y).append(" Td (").append(escapePdf(ref)).append(") Tj ET\n");
-                    stream.append("BT /F1 8 Tf 0.3 0.35 0.4 rg 450 ").append(y).append(" Td (").append(escapePdf(unit)).append(") Tj ET\n");
-                    if ("High".equalsIgnoreCase(flag) || "Low".equalsIgnoreCase(flag) || "Abnormal".equalsIgnoreCase(flag)) {
-                        stream.append("BT /F2 8 Tf 0.85 0.15 0.15 rg 505 ").append(y).append(" Td (").append(escapePdf(flag)).append(") Tj ET\n");
+            double y = 640;
+            outer:
+            for (LabReportTemplates.Section sec : sections) {
+                if (y < tableBottom) break;
+                stream.append("0.93 0.95 0.98 rg 40 ").append(fmt(y - 3)).append(" 515 ").append(fmt(rowH - 1)).append(" re f\n");
+                stream.append("BT /F2 7.5 Tf ").append(acRg).append(" rg 45 ").append(fmt(y)).append(" Td (").append(escapePdf(sec.title.toUpperCase())).append(") Tj ET\n");
+                y -= rowH;
+                for (LabReportTemplates.Row r : sec.rows) {
+                    if (y < tableBottom) break outer;
+                    stream.append("BT /F2 8 Tf 0.1 0.15 0.2 rg 45 ").append(fmt(y)).append(" Td (").append(escapePdf(trunc(r.param, 40))).append(") Tj ET\n");
+                    if (findings) {
+                        List<String> wrapped = wrap(r.value, wrapAt);
+                        for (int i = 0; i < wrapped.size(); i++) {
+                            if (y < tableBottom) break outer;
+                            stream.append("BT /F1 8 Tf 0.1 0.15 0.2 rg 200 ").append(fmt(y)).append(" Td (").append(escapePdf(wrapped.get(i))).append(") Tj ET\n");
+                            y -= rowH;
+                        }
+                        stream.append("0.92 0.94 0.96 RG 0.5 w 40 ").append(fmt(y + rowH - 3)).append(" 515 0 re S\n");
                     } else {
-                        stream.append("BT /F1 8 Tf 0.05 0.6 0.2 rg 505 ").append(y).append(" Td (Normal) Tj ET\n");
+                        boolean abnormal = r.flag != null && !r.flag.isEmpty() && !"Normal".equalsIgnoreCase(r.flag);
+                        stream.append("0.92 0.94 0.96 RG 0.5 w 40 ").append(fmt(y - 3)).append(" 515 0 re S\n");
+                        stream.append("BT /F2 8 Tf ").append(abnormal ? "0.85 0.15 0.15" : "0.04 0.30 0.65").append(" rg 220 ").append(fmt(y)).append(" Td (").append(escapePdf(trunc(r.value, 24))).append(") Tj ET\n");
+                        stream.append("BT /F1 8 Tf 0.3 0.35 0.4 rg 340 ").append(fmt(y)).append(" Td (").append(escapePdf(trunc(r.reference.isEmpty() ? "-" : r.reference, 24))).append(") Tj ET\n");
+                        stream.append("BT /F1 8 Tf 0.3 0.35 0.4 rg 450 ").append(fmt(y)).append(" Td (").append(escapePdf(r.unit.isEmpty() ? "-" : r.unit)).append(") Tj ET\n");
+                        if (r.flag == null || r.flag.isEmpty()) {
+                            stream.append("BT /F1 8 Tf 0.5 0.55 0.6 rg 505 ").append(fmt(y)).append(" Td (-) Tj ET\n");
+                        } else if (abnormal) {
+                            stream.append("BT /F2 8 Tf 0.85 0.15 0.15 rg 505 ").append(fmt(y)).append(" Td (").append(escapePdf(r.flag)).append(") Tj ET\n");
+                        } else {
+                            stream.append("BT /F1 8 Tf 0.05 0.6 0.2 rg 505 ").append(fmt(y)).append(" Td (Normal) Tj ET\n");
+                        }
+                        y -= rowH;
                     }
-                    y -= 15;
                 }
             }
 
-            // Clinical Notes
-            y -= 8;
-            stream.append("BT /F2 9 Tf 0.05 0.2 0.45 rg 40 ").append(y).append(" Td (CLINICAL INTERPRETATION & REMARKS) Tj ET\n");
-            y -= 13;
-            stream.append("BT /F1 8 Tf 0.2 0.25 0.3 rg 40 ").append(y).append(" Td (").append(escapePdf(obs)).append(") Tj ET\n");
-            y -= 11;
-            stream.append("BT /F1 8 Tf 0.3 0.35 0.4 rg 40 ").append(y).append(" Td (Remarks: ").append(escapePdf(remarks)).append(") Tj ET\n");
+            // Interpretation + remarks (labels are specific to the report type)
+            double ny = y - 10;
+            stream.append("BT /F2 9 Tf ").append(acRg).append(" rg 40 ").append(fmt(ny)).append(" Td (").append(escapePdf(prof.interpLabel.toUpperCase())).append(") Tj ET\n");
+            ny -= 13;
+            for (String ln : wrap(obs, 112)) {
+                if (ny < 112) break;
+                stream.append("BT /F1 8 Tf 0.2 0.25 0.3 rg 40 ").append(fmt(ny)).append(" Td (").append(escapePdf(ln)).append(") Tj ET\n");
+                ny -= 11;
+            }
+            ny -= 4;
+            stream.append("BT /F2 8 Tf 0.3 0.35 0.4 rg 40 ").append(fmt(ny)).append(" Td (").append(escapePdf(prof.remarksLabel + ": ")).append(") Tj ET\n");
+            ny -= 11;
+            for (String ln : wrap(remarks, 112)) {
+                if (ny < 100) break;
+                stream.append("BT /F1 8 Tf 0.3 0.35 0.4 rg 40 ").append(fmt(ny)).append(" Td (").append(escapePdf(ln)).append(") Tj ET\n");
+                ny -= 11;
+            }
 
             // Signatures
             stream.append("0.85 0.88 0.92 RG 0.8 w 40 85 515 0 re S\n");
-            stream.append("BT /F2 8 Tf 0.1 0.15 0.2 rg 40 70 Td (Technician: Senior Pathologist) Tj ET\n");
-            stream.append("BT /F1 7 Tf 0.4 0.45 0.5 rg 40 60 Td (Clinical Pathology & Diagnostic Biochemistry) Tj ET\n");
-            stream.append("BT /F2 8 Tf 0.1 0.15 0.2 rg 380 70 Td (Verified By: ").append(escapePdf(verifiedBy)).append(") Tj ET\n");
-            stream.append("BT /F1 7 Tf 0.4 0.45 0.5 rg 380 60 Td (Chief Pathologist | MD Pathology) Tj ET\n");
-            stream.append("BT /F1 7 Tf 0.5 0.55 0.6 rg 150 25 Td (Official Clinical Laboratory Report - Niramaya Smart Hospital Management System) Tj ET\n");
+            stream.append("BT /F2 8 Tf 0.1 0.15 0.2 rg 40 70 Td (Technologist: ").append(escapePdf(trunc(uploadedBy, 36))).append(") Tj ET\n");
+            stream.append("BT /F1 7 Tf 0.4 0.45 0.5 rg 40 60 Td (").append(escapePdf(prof.labSection)).append(") Tj ET\n");
+            stream.append("BT /F2 8 Tf 0.1 0.15 0.2 rg 330 70 Td (Verified By: ").append(escapePdf(trunc(verifiedBy, 38))).append(") Tj ET\n");
+            stream.append("BT /F1 7 Tf 0.4 0.45 0.5 rg 330 60 Td (").append(escapePdf(prof.verifierRole + " | Niramaya Hospitals")).append(") Tj ET\n");
+            stream.append("BT /F1 7 Tf 0.5 0.55 0.6 rg 150 25 Td (Official Clinical Report - Niramaya Smart Hospital Management System) Tj ET\n");
 
             byte[] streamBytes = stream.toString().getBytes(StandardCharsets.ISO_8859_1);
             List<Long> offsets = new ArrayList<>();
