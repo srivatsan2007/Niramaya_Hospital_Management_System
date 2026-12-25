@@ -5,6 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Niramaya — Nurse Management Portal</title>
+  <script src="/assets/js/auth-guard.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link
@@ -1389,7 +1390,7 @@
           }
           let dName = item.doctorName;
           if (!dName || dName === 'null' || dName === 'undefined' || dName.includes('Attending') || dName.includes('Consulting')) {
-            dName = 'Dr. Srivatsan (MD)';
+            dName = 'Doctor';
           }
           const waitMins = item.estimatedWaitMinutes !== undefined ? item.estimatedWaitMinutes : (idx * 6);
           const statusBadge = item.status === 'Completed'
@@ -1516,6 +1517,7 @@
           // Profile
           const pRes = await fetch('/api/nurse/profile?email=' + encodeURIComponent(currentNurseEmail));
           const prof = await pRes.json();
+          window.currentNurseProfile = prof;
           document.getElementById('lblNurseHeaderName').textContent = '👩‍⚕️ ' + prof.name + ' (' + prof.nurseId + ')';
           document.getElementById('lblNurseHeaderSub').textContent = prof.department + ' | Shift: ' + prof.shift;
           document.getElementById('profName').value = prof.name;
@@ -1542,14 +1544,14 @@
           } else {
             pts.forEach(p => {
               ptHtml += `<tr>
-            <td><b>${p.patientId || 'PT100842'}</b></td>
-            <td>${p.patientName || 'Patient'}</td>
-            <td>${p.doctorName || 'Dr. Medical Officer'}</td>
-            <td>${p.ward || 'OPD'} / ${p.roomNumber || 'Cons-101'} / ${p.bedNumber || 'N/A'}</td>
-            <td>${p.admissionDate || 'Today'}</td>
+            <td><b>${p.patientId || '-'}</b></td>
+            <td>${p.patientName || '-'}</td>
+            <td>${p.doctorName || '-'}</td>
+            <td>${p.ward || '-'} / ${p.roomNumber || '-'} / ${p.bedNumber || '-'}</td>
+            <td>${p.admissionDate || '-'}</td>
             <td><span class="badge badge-warning">${p.status || 'Active'}</span></td>
             <td style="display:flex; gap:6px;">
-              <button class="btn-nurse" style="padding: 4px 10px; font-size: 0.8rem;" onclick="openVitalsModalForPatient('${p.patientId}', '${p.patientName}', '${p.assignmentId || ''}')">🩸 Record Vitals</button>
+              <button class="btn-nurse" style="padding: 4px 10px; font-size: 0.8rem;" onclick="openVitalsModalForPatient('${p.patientId || ''}', '${p.patientName || ''}', '${p.appointmentId || ''}')">🩸 Record Vitals</button>
               <button class="btn-nurse" style="padding: 4px 10px; font-size: 0.8rem; background:#059669; color:#fff;" onclick="completeNurseVitalCheck('${p.assignmentId || ''}', '${p.appointmentId || ''}')">✅ Complete Vitals</button>
             </td>
           </tr>`;
@@ -1563,10 +1565,10 @@
           } else {
             compTasks.forEach(p => {
               compHtml += `<tr>
-            <td><b>${p.patientId || 'PT100842'}</b></td>
-            <td>${p.patientName || 'Patient'}</td>
-            <td>${p.doctorName || 'Dr. Medical Officer'}</td>
-            <td>${p.ward || 'OPD'} / ${p.roomNumber || 'Cons-101'}</td>
+            <td><b>${p.patientId || '-'}</b></td>
+            <td>${p.patientName || '-'}</td>
+            <td>${p.doctorName || '-'}</td>
+            <td>${p.ward || '-'} / ${p.roomNumber || '-'}</td>
             <td>${p.admissionDate || 'Today'}</td>
             <td><span class="badge badge-success">COMPLETED</span></td>
             <td><span style="color:#059669; font-weight:700;">✅ Vitals Done</span></td>
@@ -1575,8 +1577,11 @@
           }
           document.getElementById('tbodyPatientsFull').innerHTML = compHtml;
 
+          // Focus patient for vitals, medication, notes and injections panels
+          const focusPatientId = (pts[0] && pts[0].patientId) || '';
+
           // Vitals
-          const vRes = await fetch('/api/nurse/vitals?patientId=PT100842');
+          const vRes = await fetch('/api/nurse/vitals?patientId=' + encodeURIComponent(focusPatientId));
           const vitals = await vRes.json();
           document.getElementById('statVitals').textContent = vitals.length;
           let vHtml = '';
@@ -1596,7 +1601,7 @@
           document.getElementById('tbodyVitals').innerHTML = vHtml;
 
           // Meds
-          const mRes = await fetch('/api/nurse/medications?patientId=PT100842');
+          const mRes = await fetch('/api/nurse/medications?patientId=' + encodeURIComponent(focusPatientId));
           const meds = await mRes.json();
           document.getElementById('statMeds').textContent = meds.length;
           let mHtml = '';
@@ -1614,7 +1619,7 @@
           document.getElementById('tbodyMeds').innerHTML = mHtml;
 
           // Notes
-          const nRes = await fetch('/api/nurse/notes?patientId=PT100842');
+          const nRes = await fetch('/api/nurse/notes?patientId=' + encodeURIComponent(focusPatientId));
           const notes = await nRes.json();
           let nHtml = '';
           notes.forEach(n => {
@@ -1648,7 +1653,7 @@
           document.getElementById('tbodyEmergencyTab').innerHTML = eHtml || '<tr><td colspan="7" style="text-align:center; color:#64748B;">No active emergency alerts. All wards clear. 🟢</td></tr>';
 
           // Injections
-          const iRes = await fetch('/api/nurse/injections?patientId=PT100842');
+          const iRes = await fetch('/api/nurse/injections?patientId=' + encodeURIComponent(focusPatientId));
           const injs = await iRes.json();
           let iHtml = '';
           injs.forEach(i => {
@@ -1686,11 +1691,15 @@
         }
       }
 
-      let activeVitalsPatientId = 'PT100842';
+      let activeVitalsPatientId = '';
       let activeVitalsApptId = '';
 
       function openVitalsModalForPatient(pId, pName, apptId) {
-        activeVitalsPatientId = pId || 'PT100842';
+        if (!pId) {
+          alert('⚠️ Patient ID is missing for this appointment.');
+          return;
+        }
+        activeVitalsPatientId = pId;
         activeVitalsApptId = apptId || '';
         const titleEl = document.getElementById('lblVitalsPatientTitle');
         if (titleEl) titleEl.textContent = `🩸 Record Vitals: ${pName || pId} (${activeVitalsPatientId})`;
@@ -1729,6 +1738,8 @@
             body: JSON.stringify({
               patientId: activeVitalsPatientId,
               appointmentId: activeVitalsApptId,
+              nurseId: (window.currentNurseProfile && window.currentNurseProfile.nurseId) || '',
+              nurseName: (window.currentNurseProfile && window.currentNurseProfile.name) || '',
               temperature: temp,
               bloodPressure: bp,
               pulseRate: pulse,
@@ -1895,8 +1906,9 @@
       }
 
       function logout() {
+        if (window.niramayaLogout) { window.niramayaLogout(); return; }
         sessionStorage.clear();
-        window.location.href = 'login.html';
+        window.location.href = '/admin/login';
       }
 
       // Auto Refresh & Daily Report Handlers

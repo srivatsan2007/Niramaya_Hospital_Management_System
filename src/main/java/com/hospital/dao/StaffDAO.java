@@ -147,7 +147,8 @@ public class StaffDAO {
             ps.setString(19, staff.getJoiningDate() != null ? staff.getJoiningDate() : "2026-01-15");
             ps.setString(20, staff.getEmergencyContact() != null ? staff.getEmergencyContact() : "+91 98765 43210");
             ps.setString(21, staff.getValidity() != null ? staff.getValidity() : "31-DEC-2028");
-            ps.setString(22, staff.getPassword() != null ? staff.getPassword() : "demo1234");
+            String rawPassword = staff.getPassword() != null && !staff.getPassword().isEmpty() ? staff.getPassword() : "demo1234";
+            ps.setString(22, com.hospital.security.PasswordUtil.hash(rawPassword));
 
             return ps.executeUpdate() > 0;
         } catch (Exception e) {

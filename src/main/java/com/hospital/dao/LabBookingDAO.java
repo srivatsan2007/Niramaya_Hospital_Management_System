@@ -26,7 +26,9 @@ public class LabBookingDAO {
             ps.setString(7, booking.getBookingTime());
             ps.setString(8, booking.getStatus() != null ? booking.getStatus() : "Pending");
             ps.setString(9, booking.getPaymentStatus() != null ? booking.getPaymentStatus() : "Paid");
-            ps.setString(10, booking.getCreatedAt() != null ? booking.getCreatedAt() : new java.util.Date().toString());
+            String createdTs = booking.getCreatedAt() != null ? booking.getCreatedAt()
+                    : new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new java.util.Date());
+            ps.setString(10, createdTs);
 
             return ps.executeUpdate() > 0;
         } catch (SQLException e) {
@@ -128,10 +130,11 @@ public class LabBookingDAO {
     public List<LabBooking> getTodaysLabOrders() {
         List<LabBooking> list = new ArrayList<>();
         String todayStr = java.time.LocalDate.now().toString();
-        String sql = BASE_SELECT + "WHERE (b.booking_date = ? OR LOWER(b.booking_date) = 'today') AND UPPER(b.status) NOT IN ('REPORT_COMPLETED', 'COMPLETED', 'CANCELLED') ORDER BY b.created_at DESC";
+        String sql = BASE_SELECT + "WHERE (b.booking_date = ? OR LOWER(b.booking_date) = 'today' OR b.created_at LIKE ?) AND UPPER(b.status) NOT IN ('REPORT_COMPLETED', 'COMPLETED', 'CANCELLED') ORDER BY b.created_at DESC";
         try (Connection conn = DBConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, todayStr);
+            ps.setString(2, todayStr + "%");
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     list.add(mapResultSet(rs));
@@ -154,6 +157,24 @@ public class LabBookingDAO {
             }
         } catch (SQLException e) {
             System.err.println("Error fetching completed lab reports: " + e.getMessage());
+        }
+        return list;
+    }
+
+    public List<LabBooking> getCompletedReportsByPatient(String patientId) {
+        if (patientId == null || patientId.trim().isEmpty()) return new ArrayList<>();
+        List<LabBooking> list = new ArrayList<>();
+        String sql = BASE_SELECT + "WHERE b.patient_id = ? AND UPPER(b.status) IN ('REPORT_COMPLETED', 'COMPLETED', 'READY') ORDER BY b.created_at DESC";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, patientId.trim());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(mapResultSet(rs));
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("Error fetching patient completed lab reports: " + e.getMessage());
         }
         return list;
     }

@@ -217,7 +217,7 @@ public class DoctorDAO {
         d1.setAge(38);
         d1.setGender("Female");
         d1.setEmail("doctor@niramaya.health");
-        d1.setPassword("demo1234");
+        d1.setPassword(com.hospital.security.PasswordUtil.hash("demo1234"));
         d1.setQualification("MD Cardiology");
         d1.setCategory("Cardiology");
         d1.setConsultationFees(800.0);
@@ -234,7 +234,7 @@ public class DoctorDAO {
         d2.setAge(45);
         d2.setGender("Male");
         d2.setEmail("rajesh@niramaya.health");
-        d2.setPassword("demo1234");
+        d2.setPassword(com.hospital.security.PasswordUtil.hash("demo1234"));
         d2.setQualification("MD Emergency Medicine");
         d2.setCategory("Emergency / Casualty");
         d2.setConsultationFees(1000.0);
@@ -251,7 +251,7 @@ public class DoctorDAO {
         d3.setAge(34);
         d3.setGender("Female");
         d3.setEmail("meera@niramaya.health");
-        d3.setPassword("demo1234");
+        d3.setPassword(com.hospital.security.PasswordUtil.hash("demo1234"));
         d3.setQualification("MD Pediatrics");
         d3.setCategory("Pediatrics");
         d3.setConsultationFees(700.0);

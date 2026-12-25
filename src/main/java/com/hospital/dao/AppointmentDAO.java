@@ -387,7 +387,17 @@ public class AppointmentDAO {
     }
 
     public List<Appointment> getCompletedConsultationsForDoctor(String doctorIdOrEmail) {
-        return queryByDoctor(doctorIdOrEmail, "UPPER(status) IN ('COMPLETED', 'COMPLETED_CONSULTATION')");
+        // Completed visits plus any visit from an earlier day move to Completed History automatically.
+        java.time.LocalDate today = java.time.LocalDate.now();
+        List<Appointment> out = new ArrayList<>();
+        for (Appointment a : queryByDoctor(doctorIdOrEmail, "UPPER(COALESCE(status, '')) NOT IN ('REJECTED')")) {
+            String st = a.getStatus() == null ? "" : a.getStatus().toUpperCase();
+            boolean completed = st.contains("COMPLETED");
+            java.time.LocalDate d = parseApptDate(a.getAppointmentDate());
+            boolean pastDay = d != null && d.isBefore(today);
+            if (completed || pastDay) out.add(a);
+        }
+        return out;
     }
 
     public List<Appointment> getTodaysAppointmentsForPatient(String patientId) {

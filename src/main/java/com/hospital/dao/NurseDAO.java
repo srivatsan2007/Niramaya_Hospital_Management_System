@@ -162,17 +162,18 @@ public class NurseDAO {
     }
 
     public boolean changePassword(String email, String newPassword) {
+        String hashed = com.hospital.security.PasswordUtil.hash(newPassword);
         String sql = "UPDATE nurses SET password=?, updated_at=? WHERE LOWER(email)=LOWER(?)";
         String uSql = "UPDATE users SET password=? WHERE LOWER(email)=LOWER(?)";
         try (Connection conn = DBConnection.getValidatedConnection()) {
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
-                ps.setString(1, newPassword);
+                ps.setString(1, hashed);
                 ps.setString(2, new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date()));
                 ps.setString(3, email.trim());
                 ps.executeUpdate();
             }
             try (PreparedStatement ps2 = conn.prepareStatement(uSql)) {
-                ps2.setString(1, newPassword);
+                ps2.setString(1, hashed);
                 ps2.setString(2, email.trim());
                 ps2.executeUpdate();
             }
@@ -250,23 +251,32 @@ public class NurseDAO {
         return list;
     }
 
+    private static boolean isScheduledForToday(String rawDate, String createdAt, String todayStr) {
+        java.time.LocalDate parsed = AppointmentDAO.parseApptDate(rawDate);
+        if (parsed != null) return parsed.equals(java.time.LocalDate.now());
+        if (rawDate == null || rawDate.trim().isEmpty()) return createdAt != null && createdAt.startsWith(todayStr);
+        return false;
+    }
+
     public List<NurseAssignment> getTodaysAssignedPatients(String nurseId) {
         List<NurseAssignment> list = new ArrayList<>();
         java.util.Set<String> seenTokens = new java.util.HashSet<>();
         java.util.Set<String> seenPatients = new java.util.HashSet<>();
         String todayStr = java.time.LocalDate.now().toString();
 
+        boolean filterByNurse = nurseId != null && !nurseId.trim().isEmpty();
         try (Connection conn = DBConnection.getValidatedConnection()) {
-            // 1. Query appointment_assignments table for today
-            String sql = "SELECT * FROM appointment_assignments WHERE (appointment_date = ? OR LOWER(appointment_date) = 'today' OR created_at LIKE ?) AND UPPER(status) NOT IN ('VITALS_COMPLETED', 'COMPLETED', 'CANCELLED') ORDER BY created_at DESC";
+            // 1. Query active appointment assignments for this nurse (date formats are checked in Java)
+            String sql = "SELECT * FROM appointment_assignments WHERE UPPER(COALESCE(status, '')) NOT IN ('VITALS_COMPLETED', 'COMPLETED', 'CANCELLED', 'REJECTED')"
+                    + (filterByNurse ? " AND (LOWER(COALESCE(nurse_id, '')) = LOWER(?) OR COALESCE(nurse_id, '') = '')" : "") + " ORDER BY created_at DESC";
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
-                ps.setString(1, todayStr);
-                ps.setString(2, todayStr + "%");
+                if (filterByNurse) ps.setString(1, nurseId.trim());
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
                         String apptId = rs.getString("appointment_id");
                         String pId = rs.getString("patient_id");
                         if (pId == null || pId.trim().isEmpty()) continue; // Skip orphaned rows without patient
+                        if (!isScheduledForToday(rs.getString("appointment_date"), rs.getString("created_at"), todayStr)) continue;
                         String tokenKey = (apptId != null && !apptId.isEmpty()) ? apptId.replace("#", "").toLowerCase() : pId.toLowerCase();
                         if (seenTokens.contains(tokenKey) || seenPatients.contains(pId.toLowerCase())) continue; // Deduplicate
                         seenTokens.add(tokenKey);
@@ -322,15 +332,14 @@ public class NurseDAO {
 
             // 2. Also check appointments table for any active today appointments not yet in list
             try {
-                String sqlAppt = "SELECT appointment_id, patient_id, patient_name, doctor_id, doctor_name, department, appointment_date, appointment_time, status FROM appointments WHERE (appointment_date = ? OR LOWER(appointment_date) = 'today' OR created_at LIKE ?) AND UPPER(status) NOT IN ('VITALS_COMPLETED', 'READYFORCONSULT', 'COMPLETED', 'CANCELLED', 'REJECTED') ORDER BY appointment_time ASC";
+                String sqlAppt = "SELECT appointment_id, patient_id, patient_name, doctor_id, doctor_name, department, appointment_date, appointment_time, status, created_at FROM appointments WHERE UPPER(COALESCE(status, '')) NOT IN ('VITALS_COMPLETED', 'READYFORCONSULT', 'COMPLETED', 'CANCELLED', 'REJECTED') AND appointment_id NOT IN (SELECT appointment_id FROM appointment_assignments WHERE appointment_id IS NOT NULL) ORDER BY appointment_time ASC";
                 try (PreparedStatement psAppt = conn.prepareStatement(sqlAppt)) {
-                    psAppt.setString(1, todayStr);
-                    psAppt.setString(2, todayStr + "%");
                     try (ResultSet rsAppt = psAppt.executeQuery()) {
                         while (rsAppt.next()) {
                             String apptId = rsAppt.getString("appointment_id");
                             String pId = rsAppt.getString("patient_id");
                             if (pId == null || pId.trim().isEmpty()) continue;
+                            if (!isScheduledForToday(rsAppt.getString("appointment_date"), rsAppt.getString("created_at"), todayStr)) continue;
                             String tokenKey = (apptId != null && !apptId.isEmpty()) ? apptId.replace("#", "").toLowerCase() : pId.toLowerCase();
                             if (seenTokens.contains(tokenKey) || seenPatients.contains(pId.toLowerCase())) continue;
                             seenTokens.add(tokenKey);
@@ -339,8 +348,8 @@ public class NurseDAO {
                             NurseAssignment a = new NurseAssignment();
                             a.setAssignmentId("ASN-" + (100000 + new java.util.Random().nextInt(900000)));
                             a.setAppointmentId(apptId);
-                            a.setNurseId(nurseId != null && !nurseId.isEmpty() ? nurseId : "NUR10084");
-                            a.setNurseName("Nurse Priya Sharma");
+                            a.setNurseId("");
+                            a.setNurseName("Unassigned");
                             a.setPatientId(pId);
                             
                             String pName = rsAppt.getString("patient_name");
@@ -390,26 +399,30 @@ public class NurseDAO {
 
     public List<NurseAssignment> getCompletedVitalChecks(String nurseId) {
         List<NurseAssignment> list = new ArrayList<>();
-        String sql = "SELECT * FROM appointment_assignments WHERE UPPER(status) IN ('VITALS_COMPLETED', 'COMPLETED') OR UPPER(vital_check_status) = 'COMPLETED' ORDER BY created_at DESC";
+        boolean filterByNurse = nurseId != null && !nurseId.trim().isEmpty();
+        String sql = "SELECT * FROM appointment_assignments WHERE (UPPER(status) IN ('VITALS_COMPLETED', 'COMPLETED') OR UPPER(vital_check_status) = 'COMPLETED')"
+                + (filterByNurse ? " AND LOWER(COALESCE(nurse_id, '')) = LOWER(?)" : "") + " ORDER BY created_at DESC";
         try (Connection conn = DBConnection.getValidatedConnection();
-             PreparedStatement ps = conn.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                NurseAssignment a = new NurseAssignment();
-                a.setAssignmentId(rs.getString("assignment_id"));
-                a.setAppointmentId(rs.getString("appointment_id"));
-                a.setNurseId(rs.getString("nurse_id"));
-                a.setNurseName(rs.getString("nurse_name"));
-                a.setPatientId(rs.getString("patient_id"));
-                a.setPatientName(rs.getString("patient_name"));
-                a.setDoctorName(rs.getString("doctor_name"));
-                a.setWard("OPD / Ward");
-                a.setRoomNumber("Cons-101");
-                a.setBedNumber("N/A");
-                a.setAdmissionDate(rs.getString("appointment_date"));
-                a.setStatus(rs.getString("status"));
-                a.setCreatedAt(rs.getString("created_at"));
-                list.add(a);
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            if (filterByNurse) ps.setString(1, nurseId.trim());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    NurseAssignment a = new NurseAssignment();
+                    a.setAssignmentId(rs.getString("assignment_id"));
+                    a.setAppointmentId(rs.getString("appointment_id"));
+                    a.setNurseId(rs.getString("nurse_id"));
+                    a.setNurseName(rs.getString("nurse_name"));
+                    a.setPatientId(rs.getString("patient_id"));
+                    a.setPatientName(rs.getString("patient_name"));
+                    a.setDoctorName(rs.getString("doctor_name"));
+                    a.setWard("OPD / Ward");
+                    a.setRoomNumber("Cons-101");
+                    a.setBedNumber("N/A");
+                    a.setAdmissionDate(rs.getString("appointment_date"));
+                    a.setStatus(rs.getString("status"));
+                    a.setCreatedAt(rs.getString("created_at"));
+                    list.add(a);
+                }
             }
         } catch (Exception e) {
             System.err.println("Error fetching nurse completed vital checks: " + e.getMessage());
@@ -456,10 +469,10 @@ public class NurseDAO {
      */
     public Map<String, String> assignNurseToAppointment(String appointmentId, String patientId, String doctorId, String doctorName, String department, String appointmentDate, String appointmentTime) {
         Map<String, String> result = new HashMap<>();
-        String nurseId = "NUR10084";
-        String nurseName = "Nurse Priya Sharma";
+        String nurseId = "";
+        String nurseName = "";
 
-        String selectNurseSql = "SELECT nurse_id, name, full_name FROM nurses WHERE status = 'Active' ORDER BY RANDOM() LIMIT 1";
+        String selectNurseSql = "SELECT nurse_id, name, full_name FROM nurses WHERE LOWER(COALESCE(status, 'Active')) = 'active' ORDER BY RANDOM() LIMIT 1";
         try (Connection conn = DBConnection.getValidatedConnection();
              PreparedStatement ps = conn.prepareStatement(selectNurseSql);
              ResultSet rs = ps.executeQuery()) {
@@ -468,6 +481,14 @@ public class NurseDAO {
                 nurseName = rs.getString("name") != null ? rs.getString("name") : rs.getString("full_name");
             }
         } catch (Exception ignored) {}
+
+        if (nurseId == null || nurseId.trim().isEmpty()) {
+            result.put("assignmentId", "");
+            result.put("nurseId", "");
+            result.put("nurseName", "");
+            return result;
+        }
+        if (nurseName == null) nurseName = "";
 
         String patientName = "Patient " + patientId;
         String patientAge = "30";
@@ -591,12 +612,12 @@ public class NurseDAO {
     public boolean recordVitals(PatientVital vital) {
         String sql;
         if (isPostgreSQL()) {
-            sql = "INSERT INTO patient_vitals (vital_id, appointment_id, patient_id, nurse_id, nurse_name, temperature, blood_pressure, pulse_rate, respiratory_rate, oxygen_saturation, blood_sugar, weight, height, recorded_date, recorded_time, created_at, status) " +
-                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (vital_id) DO UPDATE SET " +
-                  "temperature=EXCLUDED.temperature, blood_pressure=EXCLUDED.blood_pressure, pulse_rate=EXCLUDED.pulse_rate, oxygen_saturation=EXCLUDED.oxygen_saturation, blood_sugar=EXCLUDED.blood_sugar, status='Completed';";
+            sql = "INSERT INTO patient_vitals (vital_id, appointment_id, patient_id, nurse_id, nurse_name, temperature, blood_pressure, pulse_rate, respiratory_rate, oxygen_saturation, blood_sugar, weight, height, recorded_date, recorded_time, created_at, status, nurse_notes) " +
+                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (vital_id) DO UPDATE SET " +
+                  "appointment_id=EXCLUDED.appointment_id, temperature=EXCLUDED.temperature, blood_pressure=EXCLUDED.blood_pressure, pulse_rate=EXCLUDED.pulse_rate, oxygen_saturation=EXCLUDED.oxygen_saturation, blood_sugar=EXCLUDED.blood_sugar, nurse_notes=EXCLUDED.nurse_notes, status='Completed';";
         } else {
-            sql = "INSERT OR REPLACE INTO patient_vitals (vital_id, appointment_id, patient_id, nurse_id, nurse_name, temperature, blood_pressure, pulse_rate, respiratory_rate, oxygen_saturation, blood_sugar, weight, height, recorded_date, recorded_time, created_at, status) " +
-                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
+            sql = "INSERT OR REPLACE INTO patient_vitals (vital_id, appointment_id, patient_id, nurse_id, nurse_name, temperature, blood_pressure, pulse_rate, respiratory_rate, oxygen_saturation, blood_sugar, weight, height, recorded_date, recorded_time, created_at, status, nurse_notes) " +
+                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
         }
         try (Connection conn = DBConnection.getValidatedConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -620,6 +641,7 @@ public class NurseDAO {
             ps.setString(15, vital.getRecordedTime() != null ? vital.getRecordedTime() : todayTime);
             ps.setString(16, new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date()));
             ps.setString(17, "Completed");
+            ps.setString(18, vital.getNurseNotes() != null ? vital.getNurseNotes() : "");
             return ps.executeUpdate() > 0;
         } catch (SQLException e) {
             DBConnection.logSQLException(e);
@@ -679,6 +701,7 @@ public class NurseDAO {
         v.setRecordedDate(rs.getString("recorded_date"));
         v.setRecordedTime(rs.getString("recorded_time"));
         v.setCreatedAt(rs.getString("created_at"));
+        try { v.setNurseNotes(rs.getString("nurse_notes")); } catch (Exception ignored) {}
         return v;
     }
 

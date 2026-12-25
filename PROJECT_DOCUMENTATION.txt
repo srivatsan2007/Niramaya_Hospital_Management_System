@@ -180,14 +180,15 @@ The system follows a Modular 3-Tier Layered Architecture:
 
 2. Application & Business Logic Layer:
    - Server.java: Core HTTP router dispatching requests to over 50 REST handlers.
-   - Security Engine: SHA-256 password hashing, parameterized queries, and
-     role-based access control.
+   - Security Engine: salted PBKDF2-HMAC-SHA256 password hashing, server-side
+     sessions with HttpOnly cookies, parameterized queries, and role-based
+     access control on the API routes.
    - Core Services: StockManager (inventory/expiry), NotificationManager,
      PDFGenerator, and QRCodeGenerator.
-   - Domain Model: 32 POJO entity models encapsulating business attributes.
+   - Domain Model: 37 POJO entity models encapsulating business attributes.
 
 3. Data Access & Persistence Layer (DAO):
-   - 20 Data Access Objects (AppointmentDAO, DoctorDAO, NurseDAO, PharmacyOrderDAO,
+   - 27 Data Access Objects (AppointmentDAO, DoctorDAO, NurseDAO, PharmacyOrderDAO,
      LabReportDAO, DatabaseManagerDAO, etc.).
    - DBConnection manager with automatic table schema creation and dynamic reflection
      proxy wrapper.
@@ -253,7 +254,7 @@ A. High-Level Enterprise 3-Tier Architecture Diagram:
   +-------------------------------------------------------------------------+
   |                    DATA ACCESS & PERSISTENCE TIER                       |
   |  +-------------------------------------------------------------------+  |
-  |  | 20 Data Access Objects (DAO):                                     |  |
+  |  | 27 Data Access Objects (DAO):                                     |  |
   |  | AppointmentDAO, DoctorDAO, NurseDAO, MedicineDAO, LabReportDAO... |  |
   |  +-------------------------------------------------------------------+  |
   |  | DBConnection Manager:                                             |  |

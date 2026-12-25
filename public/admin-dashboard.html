@@ -5,6 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Niramaya Hospitals — Master Admin ERP Dashboard</title>
+  <script src="/assets/js/auth-guard.js"></script>
 
   <!-- Typography, Icons & Charting -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -2695,7 +2696,7 @@
       const role = localStorage.getItem("userRole") || "admin";
       if (role.toLowerCase() !== "admin" && role.toLowerCase() !== "administrator") {
         alert("Access Denied: Admin privileges required.");
-        window.location.href = "login.html";
+        window.location.href = "/admin/login";
         return;
       }
       const userName = localStorage.getItem("userName") || "System Admin";
@@ -2717,7 +2718,8 @@
         body: JSON.stringify({ userId: "ADMIN", userName: "System Admin", role: "admin" })
       }).finally(() => {
         localStorage.clear();
-        window.location.href = "login.html";
+        sessionStorage.clear();
+        window.location.href = "/admin/login";
       });
     }
 

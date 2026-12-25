@@ -20,8 +20,8 @@ import java.util.concurrent.TimeUnit;
  */
 public class DBConnection {
 
-    // Dynamic PostgreSQL configuration parameters (supports Neon, Render, Supabase & standard PostgreSQL)
-    private static final String DEFAULT_NEON_URL = "jdbc:postgresql://ep-old-boat-axlruvbe-pooler.c-4.us-east-2.aws.neon.tech:5432/neondb?sslmode=require&connectTimeout=5&socketTimeout=5";
+    // PostgreSQL is only used when it is configured through environment variables.
+    // No host, user or password is stored in the source code.
     private static final String POSTGRES_URL = resolvePostgresUrl();
     private static final String POSTGRES_USER = resolvePostgresUser();
     private static final String POSTGRES_PASS = resolvePostgresPass();
@@ -46,7 +46,7 @@ public class DBConnection {
         if (System.getenv("POSTGRES_URL") != null && !System.getenv("POSTGRES_URL").trim().isEmpty()) {
             return System.getenv("POSTGRES_URL").trim();
         }
-        return DEFAULT_NEON_URL;
+        return null;
     }
 
     private static String resolvePostgresUser() {
@@ -70,7 +70,7 @@ public class DBConnection {
                 }
             } catch (Exception ignored) {}
         }
-        return "neondb_owner";
+        return null;
     }
 
     private static String resolvePostgresPass() {
@@ -92,7 +92,7 @@ public class DBConnection {
                 }
             } catch (Exception ignored) {}
         }
-        return "npg_u1LNWJ5fVmvs";
+        return null;
     }
 
     // Default MySQL configuration parameters
@@ -136,19 +136,29 @@ public class DBConnection {
         // Verify Neon PostgreSQL connection when application starts
         verifyNeonPostgreSQLConnection();
 
-        // Initialize tables on startup if not already initialized
+        // Run schema setup and migrations when tables or required columns are missing
         try {
-            boolean tablesExist = false;
+            boolean schemaReady = false;
             try (Connection checkConn = getConnection();
-                 Statement checkStmt = checkConn.createStatement();
-                 ResultSet rs = checkStmt.executeQuery("SELECT 1 FROM patients LIMIT 1")) {
-                tablesExist = true;
-                System.out.println("✓ JDBC Database Tables already verified active (Fast Startup).");
+                 Statement checkStmt = checkConn.createStatement()) {
+                String[] required = {
+                    "SELECT patient_name FROM appointments LIMIT 1",
+                    "SELECT appointment_type FROM appointments LIMIT 1",
+                    "SELECT doctor_name FROM prescriptions LIMIT 1",
+                    "SELECT appointment_id FROM patient_vitals LIMIT 1"
+                };
+                for (String probe : required) {
+                    try (ResultSet rs = checkStmt.executeQuery(probe)) {
+                        schemaReady = true;
+                    }
+                }
+                System.out.println("✓ JDBC Database schema verified active (Fast Startup).");
             } catch (Exception notExist) {
-                tablesExist = false;
+                schemaReady = false;
             }
 
-            if (!tablesExist) {
+            if (!schemaReady) {
+                System.out.println("[DB] Schema upgrade needed. Running table setup and migrations...");
                 initTables();
                 verifyTablesExist();
             }
@@ -317,15 +327,22 @@ public class DBConnection {
     public static Map<String, Object> performJDBCDiagnosis() {
         Map<String, Object> diag = new java.util.LinkedHashMap<>();
 
+        if (POSTGRES_URL == null || POSTGRES_URL.trim().isEmpty()) {
+            diag.put("connected", false);
+            diag.put("select1Success", false);
+            diag.put("connectionMessage", "PostgreSQL is not configured. Set DATABASE_URL, POSTGRES_URL or NEON_DB_URL. Using the local SQLite database.");
+            return diag;
+        }
+
         // 1. JDBC URL (masked password)
         String rawUrl = POSTGRES_URL;
         String maskedUrl = rawUrl.replaceAll(":[^/@]+@", ":****@");
         diag.put("jdbcUrl", maskedUrl);
 
         // 2. Extracted Host, Port, Database, Username
-        String host = "ep-old-boat-axlruvbe-pooler.c-4.us-east-2.aws.neon.tech";
+        String host = "unknown";
         String port = "5432";
-        String database = "neondb";
+        String database = "unknown";
         try {
             String clean = rawUrl.replace("jdbc:postgresql://", "");
             if (clean.contains("?")) clean = clean.substring(0, clean.indexOf("?"));
@@ -472,6 +489,9 @@ public class DBConnection {
     }
 
     public static Connection getPostgreSQLConnection() throws SQLException {
+        if (POSTGRES_URL == null || POSTGRES_URL.trim().isEmpty()) {
+            throw new SQLException("PostgreSQL is not configured. Set DATABASE_URL, POSTGRES_URL or NEON_DB_URL.");
+        }
         try {
             Class.forName("org.postgresql.Driver");
             Connection conn = DriverManager.getConnection(POSTGRES_URL, POSTGRES_USER, POSTGRES_PASS);
@@ -537,8 +557,8 @@ public class DBConnection {
     private static Connection createRawConnection() throws SQLException {
         long now = System.currentTimeMillis();
         // 1. Try Neon/Render PostgreSQL if configured / available or if cooldown elapsed
-        boolean hasPgEnv = System.getenv("DATABASE_URL") != null || System.getenv("POSTGRES_URL") != null || System.getenv("NEON_DB_URL") != null;
-        if (isPostgreSQLAvailable || (hasPgEnv && (now - lastPostgresAttemptTime > POSTGRES_RETRY_INTERVAL_MS))) {
+        boolean hasPgEnv = POSTGRES_URL != null && !POSTGRES_URL.trim().isEmpty();
+        if (hasPgEnv && (isPostgreSQLAvailable || (now - lastPostgresAttemptTime > POSTGRES_RETRY_INTERVAL_MS))) {
             try {
                 Class.forName("org.postgresql.Driver");
                 lastPostgresAttemptTime = now;
@@ -1269,7 +1289,12 @@ public class DBConnection {
                 "ALTER TABLE staff ADD COLUMN created_at VARCHAR(50);",
                 "ALTER TABLE staff ADD COLUMN approved_at VARCHAR(50);",
                 "ALTER TABLE hospital_settings ADD COLUMN updated_at VARCHAR(50);",
-                "ALTER TABLE notifications ADD COLUMN patient_id VARCHAR(50);"
+                "ALTER TABLE notifications ADD COLUMN patient_id VARCHAR(50);",
+
+                // Vitals linked to an appointment + nurse notes
+                "ALTER TABLE patient_vitals ADD COLUMN appointment_id VARCHAR(50);",
+                "ALTER TABLE patient_vitals ADD COLUMN status VARCHAR(30) DEFAULT 'Completed';",
+                "ALTER TABLE patient_vitals ADD COLUMN nurse_notes TEXT;"
             };
             for (String mig : migrations) {
                 try { stmt.execute(mig); } catch (Exception ignored) {}
@@ -1650,9 +1675,9 @@ public class DBConnection {
                             "('DOC10085', 'Dr. Rajesh Kumar', 'Dr. Rajesh Kumar', '+91 98765 43215', '+91 98765 43215', 45, 'Male', 'rajesh@niramaya.health', 'demo1234', 'MD Emergency Medicine', 'Emergency', 'Emergency / Casualty', 'Emergency Medicine Specialist', 1000.0, 1000.0, 'Mon - Sun', 'Mon - Sun', '02:00 PM - 09:00 PM', '02:00 PM - 09:00 PM', 'Online', 'Online', true, 'Yes'), " +
                             "('DOC10086', 'Dr. Meera Iyer', 'Dr. Meera Iyer', '+91 98765 43216', '+91 98765 43216', 34, 'Female', 'meera@niramaya.health', 'demo1234', 'MD Pediatrics', 'Pediatrics', 'Pediatrics', 'Pediatric Specialist', 700.0, 700.0, 'Mon - Fri', 'Mon - Fri', '10:00 AM - 04:00 PM', '10:00 AM - 04:00 PM', 'Online', 'Online', true, 'Yes') ON CONFLICT (doctor_id) DO NOTHING;");
                 } else {
-                    stmt.execute("INSERT OR REPLACE INTO doctors (doctor_id, name, doctor_name, phone, phone_number, age, gender, email, password, qualification, category, department, specialization, consultation_fees, consultation_fee, working_days, available_days, working_hours, available_time, available_status, status, appointment_available, accept_appointments) VALUES ('DOC10084', 'Dr. Ananya Rao', 'Dr. Ananya Rao', '+91 98765 43211', '+91 98765 43211', 38, 'Female', 'doctor@niramaya.health', 'demo1234', 'MD Cardiology', 'Cardiology', 'Cardiology', 'Senior Cardiologist', 800.0, 800.0, 'Mon - Sat', 'Mon - Sat', '09:00 AM - 02:00 PM', '09:00 AM - 02:00 PM', 'Online', 'Online', 1, 'Yes');");
-                    stmt.execute("INSERT OR REPLACE INTO doctors (doctor_id, name, doctor_name, phone, phone_number, age, gender, email, password, qualification, category, department, specialization, consultation_fees, consultation_fee, working_days, available_days, working_hours, available_time, available_status, status, appointment_available, accept_appointments) VALUES ('DOC10085', 'Dr. Rajesh Kumar', 'Dr. Rajesh Kumar', '+91 98765 43215', '+91 98765 43215', 45, 'Male', 'rajesh@niramaya.health', 'demo1234', 'MD Emergency Medicine', 'Emergency', 'Emergency / Casualty', 'Emergency Medicine Specialist', 1000.0, 1000.0, 'Mon - Sun', 'Mon - Sun', '02:00 PM - 09:00 PM', '02:00 PM - 09:00 PM', 'Online', 'Online', 1, 'Yes');");
-                    stmt.execute("INSERT OR REPLACE INTO doctors (doctor_id, name, doctor_name, phone, phone_number, age, gender, email, password, qualification, category, department, specialization, consultation_fees, consultation_fee, working_days, available_days, working_hours, available_time, available_status, status, appointment_available, accept_appointments) VALUES ('DOC10086', 'Dr. Meera Iyer', 'Dr. Meera Iyer', '+91 98765 43216', '+91 98765 43216', 34, 'Female', 'meera@niramaya.health', 'demo1234', 'MD Pediatrics', 'Pediatrics', 'Pediatrics', 'Pediatric Specialist', 700.0, 700.0, 'Mon - Fri', 'Mon - Fri', '10:00 AM - 04:00 PM', '10:00 AM - 04:00 PM', 'Online', 'Online', 1, 'Yes');");
+                    stmt.execute("INSERT OR IGNORE INTO doctors (doctor_id, name, doctor_name, phone, phone_number, age, gender, email, password, qualification, category, department, specialization, consultation_fees, consultation_fee, working_days, available_days, working_hours, available_time, available_status, status, appointment_available, accept_appointments) VALUES ('DOC10084', 'Dr. Ananya Rao', 'Dr. Ananya Rao', '+91 98765 43211', '+91 98765 43211', 38, 'Female', 'doctor@niramaya.health', 'demo1234', 'MD Cardiology', 'Cardiology', 'Cardiology', 'Senior Cardiologist', 800.0, 800.0, 'Mon - Sat', 'Mon - Sat', '09:00 AM - 02:00 PM', '09:00 AM - 02:00 PM', 'Online', 'Online', 1, 'Yes');");
+                    stmt.execute("INSERT OR IGNORE INTO doctors (doctor_id, name, doctor_name, phone, phone_number, age, gender, email, password, qualification, category, department, specialization, consultation_fees, consultation_fee, working_days, available_days, working_hours, available_time, available_status, status, appointment_available, accept_appointments) VALUES ('DOC10085', 'Dr. Rajesh Kumar', 'Dr. Rajesh Kumar', '+91 98765 43215', '+91 98765 43215', 45, 'Male', 'rajesh@niramaya.health', 'demo1234', 'MD Emergency Medicine', 'Emergency', 'Emergency / Casualty', 'Emergency Medicine Specialist', 1000.0, 1000.0, 'Mon - Sun', 'Mon - Sun', '02:00 PM - 09:00 PM', '02:00 PM - 09:00 PM', 'Online', 'Online', 1, 'Yes');");
+                    stmt.execute("INSERT OR IGNORE INTO doctors (doctor_id, name, doctor_name, phone, phone_number, age, gender, email, password, qualification, category, department, specialization, consultation_fees, consultation_fee, working_days, available_days, working_hours, available_time, available_status, status, appointment_available, accept_appointments) VALUES ('DOC10086', 'Dr. Meera Iyer', 'Dr. Meera Iyer', '+91 98765 43216', '+91 98765 43216', 34, 'Female', 'meera@niramaya.health', 'demo1234', 'MD Pediatrics', 'Pediatrics', 'Pediatrics', 'Pediatric Specialist', 700.0, 700.0, 'Mon - Fri', 'Mon - Fri', '10:00 AM - 04:00 PM', '10:00 AM - 04:00 PM', 'Online', 'Online', 1, 'Yes');");
                 }
             } catch (Exception e) { System.err.println("[SQL SEED ERROR] doctors:"); e.printStackTrace(); }
 

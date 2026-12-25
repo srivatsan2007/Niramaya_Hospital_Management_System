@@ -575,12 +575,23 @@ public class DatabaseManagerDAO {
         }
 
         String clean = querySql.trim();
+        if (clean.endsWith(";")) {
+            clean = clean.substring(0, clean.length() - 1).trim();
+        }
         String upper = clean.toUpperCase();
 
-        // Security check
-        if (upper.contains("DROP DATABASE") || upper.contains("TRUNCATE DATABASE")) {
+        // Security check: one statement only, no destructive or file/system SQL
+        if (clean.contains(";")) {
             res.put("success", false);
-            res.put("message", "Security Alert: Destructive query 'DROP / TRUNCATE DATABASE' is prohibited.");
+            res.put("message", "Only one SQL statement is allowed per request.");
+            return res;
+        }
+        if (upper.contains("DROP DATABASE") || upper.contains("TRUNCATE DATABASE")
+                || upper.contains("ATTACH DATABASE") || upper.contains("DETACH DATABASE")
+                || upper.startsWith("PRAGMA") || upper.startsWith("VACUUM")
+                || upper.startsWith("LOAD_EXTENSION")) {
+            res.put("success", false);
+            res.put("message", "Security Alert: This SQL command is not allowed in the query console.");
             return res;
         }
 

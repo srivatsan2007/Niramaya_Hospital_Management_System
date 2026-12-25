@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Niramaya Hospitals — Laboratory Technician Portal</title>
+  <script src="/assets/js/auth-guard.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Sora:wght@400;600;700;800&display=swap" rel="stylesheet">
@@ -311,7 +312,7 @@
       <li class="nav-item" id="navCompleted"><a href="#" onclick="switchTab('completed')"><i class="fa-solid fa-circle-check"></i> 📜 Completed History</a></li>
       <li class="nav-item" id="navSearch"><a href="#" onclick="switchTab('search')"><i class="fa-solid fa-magnifying-glass"></i> Patient Search</a></li>
       <li class="nav-item" id="navProfile"><a href="#" onclick="switchTab('profile')"><i class="fa-solid fa-id-card"></i> My Profile</a></li>
-      <li class="nav-item" style="margin-top:auto;"><a href="/login.html"><i class="fa-solid fa-right-from-bracket"></i> Logout</a></li>
+      <li class="nav-item" style="margin-top:auto;"><a href="/admin/login" onclick="if (window.niramayaLogout) { niramayaLogout(); return false; }"><i class="fa-solid fa-right-from-bracket"></i> Logout</a></li>
     </ul>
   </aside>
 
@@ -751,40 +752,7 @@
     let allBookings = [];
     let currentBooking = null;
 
-    const DEFAULT_BOOKING = {
-      bookingId: 'LAB-100842',
-      patientId: 'PT100842',
-      patientName: 'Patient',
-      patientAge: '28 Yrs',
-      patientGender: 'Male',
-      doctorId: 'DOC10084',
-      doctorName: 'Consulting Doctor',
-      department: 'Cardiology',
-      testName: 'Complete Blood Count (CBC)',
-      bookingDate: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-      paymentStatus: 'Paid',
-      status: 'Pending'
-    };
-
-    // Auto-clean any stale generic 'Rekha Prasad' from lab cache
-    try {
-      let localB = JSON.parse(localStorage.getItem('niramaya_lab_bookings') || '[]');
-      let mod = false;
-      const lastBooked = localStorage.getItem('niramaya_last_booked_patient_name') || sessionStorage.getItem('niramaya_name');
-      const lastDoc = localStorage.getItem('niramaya_last_booked_doctor_name');
-      localB.forEach(b => {
-        if (b.patientName === 'Rekha Prasad' && lastBooked) {
-          b.patientName = lastBooked;
-          mod = true;
-        }
-        if (b.doctorName && b.doctorName.includes('Attending') && lastDoc) {
-          b.doctorName = lastDoc;
-          mod = true;
-        }
-      });
-      if (mod) localStorage.setItem('niramaya_lab_bookings', JSON.stringify(localB));
-    } catch(e){}
-
+    // All lab work comes from the server database only.
     async function fetchBookings() {
       let apiBookings = [];
       try {
@@ -794,46 +762,7 @@
         }
       } catch(e){}
 
-      let localBookings = [];
-      try {
-        localBookings = JSON.parse(localStorage.getItem('niramaya_lab_bookings') || '[]');
-      } catch(e){}
-
-      const mergedMap = new Map();
-
-      // First insert local bookings
-      localBookings.forEach(l => {
-        if (l.bookingId && l.status !== 'COMPLETED') mergedMap.set(l.bookingId, l);
-      });
-
-      // Merge with API bookings
-      apiBookings.forEach(b => {
-        if (b.bookingId) {
-          if (mergedMap.has(b.bookingId)) {
-            const existing = mergedMap.get(b.bookingId);
-            mergedMap.set(b.bookingId, {
-              ...existing,
-              ...b,
-              doctorName: b.doctorName || existing.doctorName || 'Consulting Doctor',
-              patientName: b.patientName || existing.patientName || 'Patient',
-              patientAge: b.patientAge || existing.patientAge || '28 Yrs',
-              patientGender: b.patientGender || existing.patientGender || 'Male',
-              department: b.department || existing.department || 'Diagnostics'
-            });
-          } else {
-            mergedMap.set(b.bookingId, {
-              ...b,
-              doctorName: b.doctorName || 'Consulting Doctor',
-              patientName: b.patientName || 'Patient',
-              patientAge: b.patientAge || '28 Yrs',
-              patientGender: b.patientGender || 'Male',
-              department: b.department || 'Diagnostics'
-            });
-          }
-        }
-      });
-
-      allBookings = Array.from(mergedMap.values());
+      allBookings = Array.isArray(apiBookings) ? apiBookings : [];
 
       renderQueue(allBookings);
       fetchCompletedReports();
@@ -866,34 +795,9 @@
         const estWait = queuePos * (isFastTest ? 15 : 30);
         const testStatus = b.status || (pay.toLowerCase() === 'paid' ? 'In Progress' : 'Pending Payment');
 
-        // Priority real doctor resolution
-        let docName = b.doctorName;
-        if (!docName || docName.includes('Attending') || docName === 'null') {
-          try {
-            const localB = JSON.parse(localStorage.getItem('niramaya_lab_bookings') || '[]');
-            const foundLocal = localB.find(x => x.bookingId === b.bookingId);
-            if (foundLocal && foundLocal.doctorName && !foundLocal.doctorName.includes('Attending')) docName = foundLocal.doctorName;
-          } catch(e){}
-        }
-        if (!docName || docName.includes('Attending')) {
-          docName = localStorage.getItem('niramaya_last_booked_doctor_name') || 'Consulting Doctor';
-        }
-
-        // Priority real patient name resolution (from booking)
-        let pName = b.patientName;
-        if (!pName || ['patient', 'guest patient'].includes(pName.trim().toLowerCase())) {
-          try {
-            const allAppts = JSON.parse(localStorage.getItem('niramaya_all_appointments') || '[]');
-            const matchedAppt = allAppts.find(a => (a.patientId === b.patientId || a.token) && a.patient && !['patient', 'guest patient'].includes(a.patient.trim().toLowerCase()));
-            if (matchedAppt) pName = matchedAppt.patient || matchedAppt.patientName;
-          } catch(e){}
-        }
-        if (!pName || ['patient', 'guest patient'].includes(pName.trim().toLowerCase())) {
-          pName = localStorage.getItem('niramaya_last_booked_patient_name') || 'Patient';
-        }
-
-        let pGender = b.patientGender || 'Male';
-        let pAgeGender = (b.patientAge || '28 Yrs') + ' / ' + pGender;
+        // Doctor and patient details come from the server response only
+        const docName = b.doctorName || '-';
+        const pName = b.patientName || '-';
         const isPaid = pay.toLowerCase() === 'paid';
 
         const tr = document.createElement('tr');
@@ -902,7 +806,7 @@
           <td><strong>${b.bookingId}</strong></td>
           <td>${b.patientId || '-'}</td>
           <td><strong>${pName}</strong></td>
-          <td>${pAgeGender}</td>
+          <td>${b.patientAge || '-'} / ${b.patientGender || '-'}</td>
           <td><strong style="color:#0F2A4A;">${docName}</strong></td>
           <td><strong style="color:var(--primary);">${b.testName}</strong></td>
           <td><b style="color:#0D6EFD;">~${estWait}m</b> <span style="font-size:0.7rem; color:#64748B;">(approx)</span></td>
@@ -915,7 +819,7 @@
           </td>
           <td style="display:flex; gap:8px; flex-wrap:wrap;">
             ${!isPaid ? `
-              <button class="btn btn-warning" style="padding:6px 10px; font-size:0.8rem; background:#D97706; color:#fff; font-weight:700;" onclick="openLabPayModal('${b.bookingId}', '${escapeHTML(pName)}', '${b.patientId || 'PT100842'}', '${b.testName || 'Lab Test'}', ${b.amount || 650})">
+              <button class="btn btn-warning" style="padding:6px 10px; font-size:0.8rem; background:#D97706; color:#fff; font-weight:700;" onclick="openLabPayModal('${b.bookingId}', '${escapeHTML(pName)}', '${b.patientId || ''}', '${b.testName || 'Lab Test'}', ${b.amount || 0})">
                 💳 Pay
               </button>
             ` : ''}
@@ -956,7 +860,7 @@
           localReports.unshift({
             reportId: 'REP-' + Math.floor(100000 + Math.random() * 900000),
             bookingId: bookingId,
-            patientId: cur.patientId || 'PT100842',
+            patientId: cur.patientId || '',
             patientName: cur.patientName || 'Patient',
             testName: cur.testName || 'Lab Diagnostic Test',
             status: 'Completed',
@@ -1054,88 +958,26 @@
     }
 
     function openGenerateModalFor(bId) {
-      currentBooking = allBookings.find(x => x.bookingId === bId) || DEFAULT_BOOKING;
-
-      // 1. Resolve real Doctor Name (never generic 'Attending Physician')
-      let docName = currentBooking.doctorName;
-      if (!docName || docName.toLowerCase().includes('attending') || docName === 'null') {
-        try {
-          const localB = JSON.parse(localStorage.getItem('niramaya_lab_bookings') || '[]');
-          const foundLocal = localB.find(x => x.bookingId === bId);
-          if (foundLocal && foundLocal.doctorName && !foundLocal.doctorName.toLowerCase().includes('attending')) {
-            docName = foundLocal.doctorName;
-          }
-        } catch(e){}
+      const found = allBookings.find(x => x.bookingId === bId);
+      if (!found) {
+        alert('⚠️ Lab order not found on the server. Please refresh the queue.');
+        return;
       }
-      if (!docName || docName.toLowerCase().includes('attending')) {
-        try {
-          const allAppts = JSON.parse(localStorage.getItem('niramaya_all_appointments') || '[]');
-          const matchedAppt = allAppts.find(a => (a.patientId === currentBooking.patientId || a.token) && a.docName && !a.docName.toLowerCase().includes('attending'));
-          if (matchedAppt) docName = matchedAppt.docName;
-        } catch(e){}
-      }
-      if (!docName || docName.toLowerCase().includes('attending')) {
-        docName = localStorage.getItem('niramaya_last_booked_doctor_name') || 'Consulting Doctor';
-      }
-      currentBooking.doctorName = docName || 'Consulting Doctor';
-      if (!currentBooking.department) {
-        currentBooking.department = 'Cardiology';
-      }
-
-      // 2. Resolve booked patient name
-      let pName = currentBooking.patientName;
-      if (!pName || ['patient', 'guest patient'].includes(pName.trim().toLowerCase())) {
-        try {
-          const lastBooked = localStorage.getItem('niramaya_last_booked_patient_name');
-          if (lastBooked && !['patient', 'guest patient'].includes(lastBooked.trim().toLowerCase())) {
-            pName = lastBooked;
-          }
-        } catch(e){}
-      }
-      if (!pName || ['patient', 'guest patient'].includes(pName.trim().toLowerCase())) {
-        try {
-          const allAppts = JSON.parse(localStorage.getItem('niramaya_all_appointments') || '[]');
-          const matchedAppt = allAppts.find(a => (a.patientId === currentBooking.patientId || a.token) && a.patient && !['patient', 'guest patient'].includes(a.patient.trim().toLowerCase()));
-          if (matchedAppt) pName = matchedAppt.patient || matchedAppt.patientName;
-        } catch(e){}
-      }
-      if (!pName || ['patient', 'guest patient'].includes(pName.trim().toLowerCase())) {
-        pName = localStorage.getItem('niramaya_last_booked_patient_name') || 'Patient';
-      }
-      currentBooking.patientName = pName;
-
-      // 3. Resolve Age & Gender
-      let pGender = currentBooking.patientGender || 'Male';
-      currentBooking.patientGender = pGender;
-      let pAge = currentBooking.patientAge || '28 Yrs';
-      currentBooking.patientAge = pAge;
-
+      currentBooking = found;
       openGenerateModal();
     }
 
     function openGenerateModal() {
-      if (!currentBooking) currentBooking = DEFAULT_BOOKING;
-
-      // Final sanity checks on currentBooking
-      if (!currentBooking.doctorName || currentBooking.doctorName.toLowerCase().includes('attending')) {
-        currentBooking.doctorName = localStorage.getItem('niramaya_last_booked_doctor_name') || 'Consulting Doctor';
-      }
-      if (!currentBooking.patientName || ['patient', 'guest patient'].includes(currentBooking.patientName.trim().toLowerCase())) {
-        currentBooking.patientName = localStorage.getItem('niramaya_last_booked_patient_name') || 'Patient';
-      }
-      if (!currentBooking.patientGender) {
-        currentBooking.patientGender = 'Male';
-      }
-      if (!currentBooking.patientAge) currentBooking.patientAge = '28 Yrs';
-      if (!currentBooking.department) {
-        currentBooking.department = 'Cardiology';
+      if (!currentBooking) {
+        alert('⚠️ No lab order is selected.');
+        return;
       }
 
-      document.getElementById('lblPatientId').textContent = currentBooking.patientId || 'PT100842';
-      document.getElementById('lblPatientName').textContent = currentBooking.patientName;
-      document.getElementById('lblAgeGender').textContent = currentBooking.patientAge + ' / ' + currentBooking.patientGender;
-      document.getElementById('lblDoctorName').textContent = currentBooking.doctorName;
-      document.getElementById('lblDepartment').textContent = currentBooking.department;
+      document.getElementById('lblPatientId').textContent = currentBooking.patientId || '-';
+      document.getElementById('lblPatientName').textContent = currentBooking.patientName || '-';
+      document.getElementById('lblAgeGender').textContent = (currentBooking.patientAge || '-') + ' / ' + (currentBooking.patientGender || '-');
+      document.getElementById('lblDoctorName').textContent = currentBooking.doctorName || '-';
+      document.getElementById('lblDepartment').textContent = currentBooking.department || '-';
       document.getElementById('lblBookingId').textContent = currentBooking.bookingId || '-';
       document.getElementById('lblTestName').textContent = currentBooking.testName || 'Diagnostic Test';
       document.getElementById('lblReportDate').textContent = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -1340,25 +1182,16 @@
     function buildFormPayload() {
       snapshotActiveDraft();
       const repId = 'REP-' + Math.floor(100000 + Math.random() * 900000);
-      const b = currentBooking || DEFAULT_BOOKING;
+      const b = currentBooking;
       const test = labTests[activeTestIdx];
       const prof = test.profile;
       const draft = testDrafts[activeTestIdx];
 
-      let resolvedDocName = document.getElementById('lblDoctorName')?.textContent || b.doctorName;
-      if (!resolvedDocName || resolvedDocName.toLowerCase().includes('attending')) resolvedDocName = localStorage.getItem('niramaya_last_booked_doctor_name') || 'Consulting Doctor';
-
-      let resolvedDept = document.getElementById('lblDepartment')?.textContent || b.department;
-      if (!resolvedDept) resolvedDept = 'Cardiology';
-
-      let resolvedPatientName = document.getElementById('lblPatientName')?.textContent || b.patientName;
-      if (!resolvedPatientName || ['patient', 'guest patient'].includes(resolvedPatientName.trim().toLowerCase())) {
-        resolvedPatientName = localStorage.getItem('niramaya_last_booked_patient_name') || 'Patient';
-      }
-
-      const ageGenStr = document.getElementById('lblAgeGender')?.textContent || '28 Yrs / Male';
-      const pAge = ageGenStr.split('/')[0]?.trim() || b.patientAge || '28 Yrs';
-      const pGender = ageGenStr.includes('Female') ? 'Female' : (b.patientGender || 'Male');
+      const resolvedDocName = document.getElementById('lblDoctorName')?.textContent || b.doctorName || '';
+      const resolvedDept = document.getElementById('lblDepartment')?.textContent || b.department || '';
+      const resolvedPatientName = document.getElementById('lblPatientName')?.textContent || b.patientName || '';
+      const pAge = b.patientAge || '';
+      const pGender = b.patientGender || '';
 
       // Only this test's own parameters go into its report (ordered as in the template)
       const dynamicInputs = {};
@@ -1374,11 +1207,11 @@
       return {
         reportId: repId,
         bookingId: b.bookingId,
-        patientId: b.patientId || 'PT100842',
+        patientId: b.patientId || '',
         patientName: resolvedPatientName,
         patientAge: pAge,
         patientGender: pGender,
-        doctorId: b.doctorId || 'DOC10084',
+        doctorId: b.doctorId || '',
         doctorName: resolvedDocName,
         department: resolvedDept,
         testName: test.name,
@@ -1386,7 +1219,7 @@
         observation: draft.interp || '',
         remarks: draft.remarks || '',
         testDataJson: JSON.stringify(dynamicInputs),
-        reportFile: 'LabReport_' + (b.patientId || 'PT100842') + '_' + repId + '.pdf',
+        reportFile: 'LabReport_' + (b.patientId || 'NA') + '_' + repId + '.pdf',
         uploadedBy: 'Senior Lab Technologist',
         verifiedBy: resolvedDocName + ' (MD, Verified)',
         status: 'Ready',
@@ -1752,18 +1585,11 @@
 
       const invNo = existingInvoice ? existingInvoice.invoiceNo : ('LAB-INV-' + Math.floor(100000 + Math.random() * 900000));
       const bId = existingInvoice ? existingInvoice.bookingId : (booking ? booking.bookingId : ('LAB-' + Math.floor(100000 + Math.random() * 900000)));
-      const pId = existingInvoice ? existingInvoice.patientId : (booking ? (booking.patientId || 'PT100000') : 'PT100000');
-      let pName = existingInvoice ? existingInvoice.patientName : (booking ? (booking.patientName || 'Patient') : 'Patient');
-      if (!pName || ['patient', 'guest patient'].includes(pName.trim().toLowerCase())) {
-        pName = localStorage.getItem('niramaya_last_booked_patient_name') || 'Patient';
-      }
-      let docName = existingInvoice ? existingInvoice.doctorName : (booking ? (booking.doctorName || '') : '');
-      if (!docName || docName.toLowerCase().includes('attending') || docName === 'null') {
-        docName = localStorage.getItem('niramaya_last_booked_doctor_name') || 'Consulting Doctor';
-      }
-      let ageGen = existingInvoice ? existingInvoice.ageGender : (booking ? `${booking.patientAge || '28 Yrs'} / ${booking.patientGender || 'Male'}` : '28 Yrs / Male');
-      if (ageGen.includes('Female')) ageGen = '28 Yrs / Female';
-      const phone = existingInvoice ? (existingInvoice.phone || '+91 98765 43210') : '+91 98765 43210';
+      const pId = existingInvoice ? existingInvoice.patientId : (booking ? (booking.patientId || '') : '');
+      const pName = existingInvoice ? existingInvoice.patientName : (booking ? (booking.patientName || '') : '');
+      const docName = existingInvoice ? existingInvoice.doctorName : (booking ? (booking.doctorName || '') : '');
+      const ageGen = existingInvoice ? existingInvoice.ageGender : (booking ? `${booking.patientAge || ''} / ${booking.patientGender || ''}` : '');
+      const phone = existingInvoice ? (existingInvoice.phone || '') : '';
       const payStatus = existingInvoice ? existingInvoice.paymentStatus : (booking ? (booking.paymentStatus || 'Paid') : 'Paid');
       const payMode = existingInvoice ? (existingInvoice.paymentMode || 'UPI') : 'UPI';
       const txnId = existingInvoice ? (existingInvoice.txnId || 'TXN-' + Date.now().toString().slice(-6)) : ('TXN-' + Date.now().toString().slice(-6));
@@ -2054,7 +1880,7 @@
         inv = {
           invoiceNo: document.getElementById('labInvNumber')?.value || ('LAB-INV-' + Math.floor(100000 + Math.random() * 900000)),
           bookingId: document.getElementById('labInvBookingId')?.value || 'LAB-100842',
-          patientId: document.getElementById('labInvPatientId')?.value || 'PT100842',
+          patientId: document.getElementById('labInvPatientId')?.value || '',
           patientName: document.getElementById('labInvPatientName')?.value || 'Patient',
           doctorName: document.getElementById('labInvDoctorSelect')?.value || 'Attending Physician',
           totalAmount: parseFloat(document.getElementById('lblLabInvTotal')?.textContent?.replace('₹','') || '682.50'),
@@ -2261,12 +2087,12 @@
 
     let activeLabPayBookingId = '';
     let activeLabPayAmount = 650.0;
-    let activeLabPayPatientId = 'PT100842';
+    let activeLabPayPatientId = '';
 
     function openLabPayModal(bookingId, patientName, patientId, testName, amount) {
       activeLabPayBookingId = bookingId;
       activeLabPayAmount = parseFloat(amount || 650.0);
-      activeLabPayPatientId = patientId || 'PT100842';
+      activeLabPayPatientId = patientId || '';
       document.getElementById('labPayLblBookingId').textContent = bookingId;
       document.getElementById('labPayLblPatient').textContent = (patientName || 'Patient') + ' (' + activeLabPayPatientId + ')';
       document.getElementById('labPayLblTest').textContent = testName || 'Diagnostic Test';

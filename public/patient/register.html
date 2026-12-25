@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Patient Registration — Niramaya Smart Hospital</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/portal-auth.css">
+</head>
+<body class="portal-auth-page">
+  <div class="auth-shell">
+    <!-- LEFT VISUAL BRANDING -->
+    <div class="auth-visual">
+      <a href="/" class="auth-brand">
+        <img src="/assets/logo.png" alt="Niramaya">
+        <span style="font-family:'Sora'; font-weight:700; font-size:1.1rem;">Niramaya</span>
+      </a>
+      <div class="auth-quote">
+        <h2>"My health records, appointments and reports — all in one safe place."</h2>
+        <p>Create your patient account to book appointments and view your prescriptions, laboratory reports and medical history online.</p>
+      </div>
+      <div style="display:flex; gap:28px;">
+        <div><b style="font-family:'Sora'; font-size:1.4rem; display:block;">Digital</b><span style="font-size:0.8rem; opacity:0.75;">Patient ID</span></div>
+        <div><b style="font-family:'Sora'; font-size:1.4rem; display:block;">Safe</b><span style="font-size:0.8rem; opacity:0.75;">Server records</span></div>
+        <div><b style="font-family:'Sora'; font-size:1.4rem; display:block;">Quick</b><span style="font-size:0.8rem; opacity:0.75;">Appointments</span></div>
+      </div>
+    </div>
+
+    <!-- RIGHT FORM -->
+    <div class="auth-form-side">
+      <div class="auth-box">
+        <div class="portal-header">
+          <img src="/assets/logo.png" alt="Niramaya Smart Hospital logo">
+          <div>
+            <span class="portal-brand-name">Niramaya</span>
+            <span class="portal-brand-tag">Smart Hospital System</span>
+          </div>
+        </div>
+
+        <span class="portal-chip patient">Patient Registration</span>
+        <h1>Create Your Patient Account</h1>
+        <p class="sub">Register once to access your appointments, medical history, prescriptions and laboratory reports.</p>
+
+        <div class="alert alert-error" id="authError" role="alert" aria-live="polite"></div>
+        <div class="alert alert-success" id="authSuccess" role="status" aria-live="polite"></div>
+
+        <form id="patientRegisterForm" novalidate>
+          <div class="field">
+            <label for="regName">Patient Full Name <span style="color:var(--danger)">*</span></label>
+            <input type="text" id="regName" name="name" autocomplete="name" placeholder="e.g. Full Name" required>
+          </div>
+
+          <div class="portal-grid-2">
+            <div class="field">
+              <label for="regGender">Gender <span style="color:var(--danger)">*</span></label>
+              <select id="regGender" name="gender" required>
+                <option value="">Select gender</option>
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="regAge">Age <span style="color:var(--danger)">*</span></label>
+              <input type="number" id="regAge" name="age" min="1" max="120" inputmode="numeric" placeholder="e.g. 28" required>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="regPhone">Mobile Number <span style="color:var(--danger)">*</span></label>
+            <input type="tel" id="regPhone" name="phone" autocomplete="tel" inputmode="tel"
+                   placeholder="10-digit mobile number" required>
+          </div>
+
+          <div class="field">
+            <label for="regEmail">Email Address <span style="font-weight:500; color:var(--ink-soft);">(optional)</span></label>
+            <input type="email" id="regEmail" name="email" autocomplete="email" placeholder="you@example.com">
+          </div>
+
+          <div class="portal-grid-2">
+            <div class="field">
+              <label for="regPassword">Password <span style="color:var(--danger)">*</span></label>
+              <div class="password-field">
+                <input type="password" id="regPassword" name="password" minlength="6" autocomplete="new-password"
+                       placeholder="Minimum 6 characters" required>
+                <button type="button" class="password-toggle" data-target="regPassword" aria-label="Show password" aria-pressed="false">Show</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="regConfirmPassword">Confirm Password <span style="color:var(--danger)">*</span></label>
+              <div class="password-field">
+                <input type="password" id="regConfirmPassword" name="confirmPassword" minlength="6" autocomplete="new-password"
+                       placeholder="Re-enter password" required>
+                <button type="button" class="password-toggle" data-target="regConfirmPassword" aria-label="Show password" aria-pressed="false">Show</button>
+              </div>
+            </div>
+          </div>
+
+          <label class="terms-row" for="regTerms">
+            <input type="checkbox" id="regTerms" name="terms" required>
+            <span>I accept the Terms and Conditions and consent to store my details on the hospital server.</span>
+          </label>
+
+          <button type="submit" class="btn btn-primary btn-block" id="btnRegisterSubmit">Register Patient Account</button>
+        </form>
+
+        <p class="auth-foot" style="margin-top:18px;">
+          Already registered? <a href="/patient/login" id="linkPatientLogin">Back to Patient Login</a>
+        </p>
+        <div style="text-align:center;">
+          <a class="portal-back-home" href="/">← Back to Niramaya Home</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/assets/js/portal-auth.js"></script>
+  <script>
+    (function () {
+      var form = document.getElementById('patientRegisterForm');
+      var errorBox = document.getElementById('authError');
+      var successBox = document.getElementById('authSuccess');
+      var submitBtn = document.getElementById('btnRegisterSubmit');
+
+      function showError(message) {
+        successBox.classList.remove('show');
+        errorBox.textContent = message;
+        errorBox.classList.add('show');
+      }
+
+      function clearAlerts() {
+        errorBox.classList.remove('show');
+        errorBox.textContent = '';
+        successBox.classList.remove('show');
+      }
+
+      function restoreButton() {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Register Patient Account';
+      }
+
+      form.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        clearAlerts();
+
+        var name = document.getElementById('regName').value.trim();
+        var gender = document.getElementById('regGender').value;
+        var age = document.getElementById('regAge').value.trim();
+        var phone = document.getElementById('regPhone').value.trim();
+        var email = document.getElementById('regEmail').value.trim().toLowerCase();
+        var password = document.getElementById('regPassword').value;
+        var confirmPassword = document.getElementById('regConfirmPassword').value;
+        var terms = document.getElementById('regTerms').checked;
+        var phoneDigits = phone.replace(/[^0-9]/g, '');
+        if (phoneDigits.length > 10) phoneDigits = phoneDigits.substring(phoneDigits.length - 10);
+
+        if (!name) { showError('Please enter your full name.'); document.getElementById('regName').focus(); return; }
+        if (!gender) { showError('Please select your gender.'); document.getElementById('regGender').focus(); return; }
+        var ageNum = Number(age);
+        if (!age || !Number.isInteger(ageNum) || ageNum < 1 || ageNum > 120) {
+          showError('Please enter a valid age between 1 and 120.'); document.getElementById('regAge').focus(); return;
+        }
+        if (phoneDigits.length !== 10) {
+          showError('Please enter a valid 10-digit mobile number.'); document.getElementById('regPhone').focus(); return;
+        }
+        if (email && (email.indexOf('@') <= 0 || email.indexOf('.', email.indexOf('@')) === -1)) {
+          showError('Please enter a valid email address, or leave it blank.'); document.getElementById('regEmail').focus(); return;
+        }
+        if (password.length < 6) {
+          showError('Password must be at least 6 characters long.'); document.getElementById('regPassword').focus(); return;
+        }
+        if (password !== confirmPassword) {
+          showError('Passwords do not match. Please re-enter the same password.'); document.getElementById('regConfirmPassword').focus(); return;
+        }
+        if (!terms) {
+          showError('Please accept the Terms and Conditions to register.'); document.getElementById('regTerms').focus(); return;
+        }
+
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span>Creating your account…';
+
+        try {
+          var res = await fetch('/api/register', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              role: 'patient',
+              name: name,
+              gender: gender,
+              age: age,
+              phone: phone,
+              email: email,
+              password: password,
+              confirmPassword: confirmPassword,
+              terms: terms
+            })
+          });
+          var data = await res.json();
+          if (data.success) {
+            portalAuth.storeSession(data, email || phoneDigits);
+            successBox.textContent = 'Registration successful. Your Patient ID is ' + (data.patientId || data.assignedId || '') + '. Opening your patient dashboard…';
+            successBox.classList.add('show');
+            portalAuth.showToast('Welcome, ' + (data.name || 'Patient'));
+            window.location.replace('/' + (data.targetDashboard || 'dashboard.html').replace(/^\//, ''));
+            return;
+          }
+          restoreButton();
+          showError(data.message || 'Registration failed. Please check your details and try again.');
+        } catch (err) {
+          restoreButton();
+          showError('Server communication error. Please check your connection and try again.');
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

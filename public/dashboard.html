@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Patient Portal & Dashboard — Niramaya Hospitals</title>
+<script src="/assets/js/auth-guard.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
@@ -47,7 +48,7 @@
     </div>
 
     <div class="side-foot">
-      <a href="login.html" class="side-link" onclick="sessionStorage.clear();"><span class="ic">↩</span> Log out</a>
+      <a href="/patient/login" class="side-link" onclick="if (window.niramayaLogout) { niramayaLogout(); } else { sessionStorage.clear(); window.location.href='/patient/login'; } return false;"><span class="ic">↩</span> Log out</a>
     </div>
   </aside>
 
@@ -2451,7 +2452,7 @@
   let savedBlood = currentUserProfile.blood || sessionStorage.getItem('niramaya_blood') || 'O+';
   let savedWeight = currentUserProfile.weight || sessionStorage.getItem('niramaya_weight') || '65';
   let savedHeight = currentUserProfile.height || sessionStorage.getItem('niramaya_height') || '170';
-  let savedPatientId = currentUserProfile.patientId || ('PT' + Math.floor(100000 + Math.random() * 900000));
+  let savedPatientId = sessionStorage.getItem('niramaya_patient_id') || sessionStorage.getItem('niramaya_current_patient_id') || currentUserProfile.patientId || '';
   let isPhoneVerified = localStorage.getItem('niramaya_phone_verified_' + currentUserEmail) !== 'false';
 
   currentUserProfile = {
@@ -2473,6 +2474,32 @@
   sessionStorage.setItem('userId', savedPatientId);
   localStorage.setItem('niramaya_patient_id_' + currentUserEmail, savedPatientId);
   localStorage.setItem('niramaya_last_active_patient_id', savedPatientId);
+
+  // The server session is the only correct source for the patient ID.
+  // Replace any old locally generated or cached ID (for example PT212191) with the database ID.
+  (function syncPatientIdentityFromServer() {
+    const ready = window.niramayaAuthReady;
+    if (!ready || typeof ready.then !== 'function') return;
+    ready.then(function (data) {
+      if (!data || !data.userId) return;
+      const serverId = String(data.userId).trim();
+      if (!serverId || serverId === savedPatientId) return;
+      savedPatientId = serverId;
+      currentUserProfile.patientId = serverId;
+      try { localStorage.setItem(userProfileKey, JSON.stringify(currentUserProfile)); } catch (e) {}
+      try {
+        sessionStorage.setItem('niramaya_patient_id', serverId);
+        sessionStorage.setItem('niramaya_current_patient_id', serverId);
+        sessionStorage.setItem('userId', serverId);
+        localStorage.setItem('niramaya_patient_id_' + currentUserEmail, serverId);
+        localStorage.setItem('niramaya_last_active_patient_id', serverId);
+      } catch (e) {}
+      try { updateHeaderUI(); } catch (e) {}
+      try { updateIdCardGraphic(); } catch (e) {}
+      try { loadPatientDashboardOverview(); } catch (e) {}
+      try { loadPatientLabReportsFromDB(); } catch (e) {}
+    }).catch(function () {});
+  })();
 
   // Role-based sidebar menu protection (Only show Doctor links if logged in as Doctor)
   const isDoctorUser = role.toLowerCase() === 'doctor' || savedEmail.endsWith('@doctor.in');
@@ -2696,15 +2723,15 @@
 
     if (tbodyLab) {
       try {
-        const res = await fetch(`/api/lab/completed-reports`);
+        const res = await fetch(`/api/lab/completed-reports?patientId=${encodeURIComponent(savedPatientId)}`);
         const labList = await res.json();
-        const patientLabs = Array.isArray(labList) ? labList.filter(l => l.patientId === savedPatientId || l.patientId === 'PT100842') : [];
+        const patientLabs = Array.isArray(labList) ? labList.filter(l => l.patientId === savedPatientId) : [];
         if (patientLabs.length > 0) {
           tbodyLab.innerHTML = patientLabs.map(l => `
             <tr>
-              <td style="font-weight:700; color:var(--blue-900);">${l.testName || 'Complete Blood Count (CBC)'}</td>
+              <td style="font-weight:700; color:var(--blue-900);">${l.testName || 'Lab Test'}</td>
               <td><span class="status-pill wait" style="font-size:0.75rem;">Diagnostics</span></td>
-              <td class="mono">${l.bookingDate || l.createdAt || '2026-08-05'}</td>
+              <td class="mono">${l.bookingDate || l.createdAt || '-'}</td>
               <td><span class="status-pill ok" style="font-size:0.75rem;">Completed ✓</span></td>
               <td><button type="button" class="btn btn-ghost btn-sm" onclick="showToast('📄 Downloaded Verified Diagnostic Report for ${l.testName}')" style="font-size:0.75rem; padding:4px 8px; color:var(--teal-500); border:1px solid var(--teal-500);">📥 Download PDF</button></td>
             </tr>
@@ -2712,15 +2739,17 @@
         } else {
           tbodyLab.innerHTML = `
             <tr>
-              <td style="font-weight:700; color:var(--blue-900);">Complete Blood Count (CBC)</td>
-              <td><span class="status-pill wait" style="font-size:0.75rem;">Pathology</span></td>
-              <td class="mono">2026-07-29</td>
-              <td><span class="status-pill ok" style="font-size:0.75rem;">Completed ✓</span></td>
-              <td><button type="button" class="btn btn-ghost btn-sm" onclick="showToast('📄 Downloading Diagnostic Report PDF...')" style="font-size:0.75rem; padding:4px 8px; color:var(--teal-500); border:1px solid var(--teal-500);">📥 Download PDF</button></td>
+              <td colspan="5" style="text-align:center; padding:18px; color:var(--ink-soft);">No diagnostic laboratory reports issued yet.</td>
             </tr>
           `;
         }
-      } catch(e) {}
+      } catch(e) {
+        tbodyLab.innerHTML = `
+          <tr>
+            <td colspan="5" style="text-align:center; padding:18px; color:var(--ink-soft);">No diagnostic laboratory reports issued yet.</td>
+          </tr>
+        `;
+      }
     }
   }
 
@@ -3178,6 +3207,11 @@ ${adviceStr}
         const pBlood = btn.dataset.blood;
         const pPhone = btn.dataset.phone;
 
+        if (role === 'patient' && pId !== savedPatientId) {
+          showToast('🔒 You can only view your own patient ID card.');
+          return;
+        }
+
         showToast(`🪪 Viewing Patient ID Card: ${pName} (${pId})`);
         
         savedPatientId = pId;
@@ -3527,12 +3561,13 @@ BARCODE SYMBOL    : ||| | |||| | ||| |||| ${savedPatientId}
     deleteModal.classList.remove('show');
     showToast('⚠️ Account deleted. Redirecting to login page...');
     sessionStorage.clear();
+    try { fetch('/api/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); } catch (e) {}
     localStorage.removeItem(userProfileKey);
     localStorage.removeItem(userBookingsKey);
     localStorage.removeItem('niramaya_phone_verified_' + currentUserEmail);
 
     setTimeout(() => {
-      window.location.href = 'login.html';
+      window.location.href = '/patient/login';
     }, 1500);
   });
 
@@ -5232,7 +5267,7 @@ BARCODE SYMBOL    : ||| | |||| | ||| |||| ${savedPatientId}
       prescriptionId: "RX-" + Math.floor(100000 + Math.random() * 900000),
       appointmentId: "TK-" + (1001 + Math.floor(Math.random() * 50)),
       doctorId: "DOC10084",
-      patientId: savedPatientId || "PT100842",
+      patientId: savedPatientId,
       diagnosis: "General OPD Consultation",
       medicines: JSON.stringify(currentRxMedicines),
       doctorNotes: notesText,
@@ -5275,11 +5310,16 @@ BARCODE SYMBOL    : ||| | |||| | ||| |||| ${savedPatientId}
 
   async function loadPatientLabReportsFromDB() {
     try {
-      const res = await fetch('/api/lab/bookings');
-      const list = await res.json();
       const tbody = document.getElementById('tbodyPatientLabReports');
       if (!tbody) return;
-      if (!list || list.length === 0) {
+      if (!savedPatientId) {
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:18px; color:var(--ink-soft);">No lab reports available yet.</td></tr>`;
+        return;
+      }
+      const res = await fetch('/api/lab/bookings?patientId=' + encodeURIComponent(savedPatientId));
+      const rawList = await res.json();
+      const list = Array.isArray(rawList) ? rawList.filter(b => b.patientId === savedPatientId) : [];
+      if (list.length === 0) {
         tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:18px; color:var(--ink-soft);">No lab reports available yet.</td></tr>`;
         return;
       }
@@ -5733,6 +5773,7 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
       try {
         const localB = JSON.parse(localStorage.getItem('niramaya_lab_bookings') || '[]');
         localB.forEach(b => {
+          if (b.patientId && b.patientId !== savedPatientId) return;
           if (!currentLabBookings.find(x => x.bookingId === b.bookingId)) currentLabBookings.push(b);
         });
       } catch(e){}
@@ -5745,6 +5786,7 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
       try {
         const localR = JSON.parse(localStorage.getItem('niramaya_lab_reports') || '[]');
         localR.forEach(r => {
+          if (r.patientId && r.patientId !== savedPatientId) return;
           if (!currentLabReports.find(x => x.reportId === r.reportId)) currentLabReports.push(r);
         });
       } catch(e){}
@@ -5781,7 +5823,7 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
 
       const pIdEl = document.getElementById('labModalPatientId');
       const pNameEl = document.getElementById('labModalPatientName');
-      if (pIdEl) pIdEl.textContent = typeof savedPatientId !== 'undefined' ? savedPatientId : 'PT100842';
+      if (pIdEl) pIdEl.textContent = typeof savedPatientId !== 'undefined' ? savedPatientId : '';
       if (pNameEl) pNameEl.textContent = typeof savedName !== 'undefined' ? savedName : 'Patient User';
 
       // Auto-fetch recommending doctor & prescription if available
@@ -6191,7 +6233,7 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
       }
 
       currentLabReports.forEach(r => {
-        const pId = r.patientId || savedPatientId || 'PT100842';
+        const pId = r.patientId || savedPatientId || '';
         const rId = r.reportId || 'REP-100842';
         const reportFileName = r.reportFile || ('LabReport_' + pId + '_' + rId + '.pdf');
         const pdfUrl = `/Reports/${reportFileName}`;

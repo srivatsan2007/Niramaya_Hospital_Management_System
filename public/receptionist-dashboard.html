@@ -5,6 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Niramaya Hospitals — Receptionist & Front Desk Portal</title>
+  <script src="/assets/js/auth-guard.js"></script>
 
   <!-- Typography & Icons -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -2407,8 +2408,9 @@
     }
 
     function logout() {
+      if (window.niramayaLogout) { window.niramayaLogout(); return; }
       sessionStorage.clear();
-      window.location.href = 'login.html';
+      window.location.href = '/admin/login';
     }
 
     function escapeHTML(str) {

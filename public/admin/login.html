@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Administration Portal Login — Niramaya Smart Hospital</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/portal-auth.css">
+</head>
+<body class="portal-auth-page">
+  <div class="auth-shell">
+    <!-- LEFT VISUAL BRANDING -->
+    <div class="auth-visual">
+      <a href="/" class="auth-brand">
+        <img src="/assets/logo.png" alt="Niramaya">
+        <span style="font-family:'Sora'; font-weight:700; font-size:1.1rem;">Niramaya</span>
+      </a>
+      <div class="auth-quote">
+        <h2>"One secure workspace for every hospital team."</h2>
+        <p>Doctors, nurses, laboratory staff, pharmacy staff, receptionists and administrators work together on Niramaya.</p>
+      </div>
+      <div style="display:flex; gap:28px;">
+        <div><b style="font-family:'Sora'; font-size:1.4rem; display:block;">6</b><span style="font-size:0.8rem; opacity:0.75;">Staff roles</span></div>
+        <div><b style="font-family:'Sora'; font-size:1.4rem; display:block;">Role</b><span style="font-size:0.8rem; opacity:0.75;">Based access</span></div>
+        <div><b style="font-family:'Sora'; font-size:1.4rem; display:block;">Secure</b><span style="font-size:0.8rem; opacity:0.75;">Sessions</span></div>
+      </div>
+    </div>
+
+    <!-- RIGHT FORM -->
+    <div class="auth-form-side">
+      <div class="auth-box">
+        <div class="portal-header">
+          <img src="/assets/logo.png" alt="Niramaya Smart Hospital logo">
+          <div>
+            <span class="portal-brand-name">Niramaya</span>
+            <span class="portal-brand-tag">Smart Hospital System</span>
+          </div>
+        </div>
+
+        <span class="portal-chip admin">Administration Portal</span>
+        <h1>Welcome to Niramaya Administration Portal</h1>
+        <p class="sub">Secure access for doctors, nurses, laboratory staff, pharmacy staff, receptionists and administrators.</p>
+
+        <div class="alert alert-error" id="authError" role="alert" aria-live="polite"></div>
+        <div class="alert alert-success" id="authSuccess" role="status" aria-live="polite"></div>
+
+        <form id="adminLoginForm" novalidate>
+          <div class="field">
+            <label for="identifier">Official Email or Staff ID</label>
+            <input type="text" id="identifier" name="identifier" autocomplete="username"
+                   placeholder="e.g. doctor@niramaya.health or EMP-000001" required>
+          </div>
+
+          <div class="field">
+            <label for="password">Password</label>
+            <div class="password-field">
+              <input type="password" id="password" name="password" autocomplete="current-password"
+                     placeholder="Enter your password" required>
+              <button type="button" class="password-toggle" data-target="password" aria-label="Show password" aria-pressed="false">Show</button>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <label class="remember" for="remember">
+              <input type="checkbox" id="remember"> Remember me
+            </label>
+            <a href="#" id="linkForgotPassword">Forgot password?</a>
+          </div>
+
+          <button type="submit" class="btn btn-teal btn-block" id="btnLoginSubmit">Login to Administration Portal</button>
+        </form>
+
+        <div class="portal-note">
+          Access is limited to hospital staff accounts: Admin, Doctor, Nurse, Lab Technician, Pharmacy Staff and Receptionist.
+          Staff accounts are created only by an administrator through staff management.
+        </div>
+
+        <p class="auth-foot" style="margin-top:14px;">
+          Are you a patient? <a href="/patient/login">Go to Patient Portal</a>
+        </p>
+        <div style="text-align:center;">
+          <a class="portal-back-home" href="/">← Back to Niramaya Home</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FORGOT PASSWORD MODAL -->
+  <div class="portal-modal-overlay" id="forgotModalOverlay" role="dialog" aria-modal="true" aria-labelledby="forgotModalTitle">
+    <div class="portal-modal-box">
+      <div class="portal-modal-head">
+        <h3 id="forgotModalTitle">Reset your staff password</h3>
+        <button type="button" class="portal-modal-close" aria-label="Close forgot password dialog" onclick="closeForgotModal()">✕</button>
+      </div>
+
+      <div id="forgotStep1">
+        <p class="portal-modal-text">Enter the official email address of your staff account. We will generate a 6-digit recovery code for this account.</p>
+        <div class="field">
+          <label for="forgotEmailInput">Official Email Address</label>
+          <input type="email" id="forgotEmailInput" placeholder="name@niramaya.health" autocomplete="email" required>
+        </div>
+        <button type="button" class="btn btn-teal btn-block" id="btnSendForgotOtp">Send Recovery Code</button>
+      </div>
+
+      <div id="forgotStep2" style="display:none;">
+        <p class="portal-modal-text" id="forgotOtpMessage">Recovery code sent. Enter the code and your new password below.</p>
+        <div class="otp-banner">
+          Recovery code: <b id="lblSimulatedForgotOtp">------</b>
+        </div>
+        <div class="field">
+          <label for="forgotOtpInput">Recovery Code</label>
+          <input type="text" id="forgotOtpInput" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6-digit code" required>
+        </div>
+        <div class="field">
+          <label for="forgotNewPassword">New Password</label>
+          <div class="password-field">
+            <input type="password" id="forgotNewPassword" minlength="6" autocomplete="new-password" placeholder="Minimum 6 characters" required>
+            <button type="button" class="password-toggle" data-target="forgotNewPassword" aria-label="Show password" aria-pressed="false">Show</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="forgotConfirmPassword">Confirm New Password</label>
+          <input type="password" id="forgotConfirmPassword" minlength="6" autocomplete="new-password" placeholder="Re-enter new password" required>
+        </div>
+        <div class="alert alert-error" id="forgotError" role="alert" aria-live="polite"></div>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <button type="button" class="btn btn-teal btn-block" id="btnSubmitPasswordReset">Reset Password</button>
+          <button type="button" class="btn btn-ghost btn-block" onclick="backToForgotStep1()">← Use a different email</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/assets/js/portal-auth.js"></script>
+  <script>
+    (function () {
+      var REMEMBER_KEY = 'niramaya_remember_admin';
+      var form = document.getElementById('adminLoginForm');
+      var identifierInput = document.getElementById('identifier');
+      var passwordInput = document.getElementById('password');
+      var errorBox = document.getElementById('authError');
+      var successBox = document.getElementById('authSuccess');
+      var submitBtn = document.getElementById('btnLoginSubmit');
+
+      function showError(message) {
+        successBox.classList.remove('show');
+        errorBox.innerHTML = message;
+        errorBox.classList.add('show');
+      }
+
+      function clearAlerts() {
+        errorBox.classList.remove('show');
+        errorBox.textContent = '';
+        successBox.classList.remove('show');
+      }
+
+      function restoreButtons() {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Login to Administration Portal';
+        identifierInput.disabled = false;
+        passwordInput.disabled = false;
+      }
+
+      portalAuth.restoreRemembered(REMEMBER_KEY, 'identifier', 'remember');
+
+      document.getElementById('linkForgotPassword').addEventListener('click', function (e) {
+        e.preventDefault();
+        window.openForgotModal(identifierInput.value.trim());
+      });
+
+      window.bindForgotPassword(function (email, newPass) {
+        identifierInput.value = email;
+        passwordInput.value = newPass;
+        clearAlerts();
+        successBox.textContent = 'Password reset successfully. Select "Login to Administration Portal" to continue.';
+        successBox.classList.add('show');
+        passwordInput.focus();
+      });
+
+      form.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        clearAlerts();
+
+        var identifier = identifierInput.value.trim();
+        var password = passwordInput.value;
+        if (!identifier) {
+          showError('Enter your official email address or staff ID.');
+          identifierInput.focus();
+          return;
+        }
+        if (!password) {
+          showError('Enter your password.');
+          passwordInput.focus();
+          return;
+        }
+
+        portalAuth.saveRemembered(REMEMBER_KEY, 'identifier', 'remember');
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span>Signing in…';
+
+        try {
+          var res = await fetch('/api/login', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ identifier: identifier, email: identifier, password: password, portal: 'admin' })
+          });
+          var data = await res.json();
+
+          if (data.success) {
+            portalAuth.storeSession(data, identifier);
+            successBox.textContent = 'Signed in. Opening your staff dashboard…';
+            successBox.classList.add('show');
+            portalAuth.showToast('Welcome back, ' + (data.name || 'Staff Member'));
+            window.location.replace('/' + (data.targetDashboard || 'admin-dashboard.html').replace(/^\//, ''));
+            return;
+          }
+
+          restoreButtons();
+          if (data.roleMismatch) {
+            var safeMsg = portalAuth.escapeHtml(data.message || 'This account is not authorized for the Administration Portal.');
+            showError(safeMsg + ' <a href="/patient/login" style="color:inherit;text-decoration:underline;">Go to Patient Login</a>');
+          } else if (data.locked || data.remainingAttempts === 0) {
+            showError(portalAuth.escapeHtml(data.message || 'Too many failed attempts. Please try again tomorrow.'));
+            identifierInput.disabled = true;
+            passwordInput.disabled = true;
+            submitBtn.disabled = true;
+          } else {
+            var msg = data.message || 'Invalid login details. Please check and try again.';
+            if (typeof data.remainingAttempts === 'number') {
+              msg += ' Attempts remaining today: ' + data.remainingAttempts + '.';
+            }
+            showError(portalAuth.escapeHtml(msg));
+          }
+        } catch (err) {
+          restoreButtons();
+          showError('Server communication error. Please check your connection and try again.');
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

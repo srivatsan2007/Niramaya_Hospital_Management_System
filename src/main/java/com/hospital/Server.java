@@ -3,6 +3,7 @@ package com.hospital;
 import com.hospital.dao.*;
 import com.hospital.model.*;
 import com.hospital.service.*;
+import com.hospital.security.PasswordUtil;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -24,7 +25,9 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
+import java.security.SecureRandom;
 
 /**
  * Niramaya Smart Hospital — Full Backend Server.
@@ -41,6 +44,7 @@ public class Server {
 
     private static final int PORT = System.getenv("PORT") != null ? Integer.parseInt(System.getenv("PORT")) : 8080;
     private static final Path PUBLIC_DIR = Paths.get("public").toAbsolutePath().normalize();
+    private static final Path REPORTS_DIR = Paths.get("Reports").toAbsolutePath().normalize();
 
     private static final PharmacyStaffDAO pharmacyStaffDAO = new PharmacyStaffDAO();
     private static final LabTechnicianDAO labTechnicianDAO = new LabTechnicianDAO();
@@ -69,20 +73,315 @@ public class Server {
     private static final FollowUpDAO followUpDAO = new FollowUpDAO();
 
     public static String hashPassword(String rawPassword) {
-        if (rawPassword == null || rawPassword.isEmpty()) return "";
-        try {
-            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
-            byte[] hash = md.digest(rawPassword.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hexString = new StringBuilder();
-            for (byte b : hash) {
-                String hex = Integer.toHexString(0xff & b);
-                if (hex.length() == 1) hexString.append('0');
-                hexString.append(hex);
-            }
-            return hexString.toString();
-        } catch (Exception e) {
-            return rawPassword;
+        return PasswordUtil.hash(rawPassword);
+    }
+
+    // =========================================================
+    // SERVER-SIDE SESSION STORE & ROLE CHECKS
+    // =========================================================
+    private static final class SessionInfo {
+        final String email, role, name, userId;
+        SessionInfo(String email, String role, String name, String userId) {
+            this.email = email; this.role = role; this.name = name; this.userId = userId;
         }
+    }
+
+    private static final Map<String, SessionInfo> SESSIONS = new ConcurrentHashMap<>();
+    private static final SecureRandom SESSION_RANDOM = new SecureRandom();
+    // Each portal role has its own session cookie, so a login on one dashboard
+    // (for example patient or doctor) does not replace a nurse or admin session.
+    private static final String SESSION_COOKIE_PREFIX = "NIRAMAYA_SESSION_";
+    private static final String[] SESSION_ROLE_KEYS = {
+        "patient", "doctor", "nurse", "admin", "pharmacy", "technician", "receptionist"
+    };
+    private static final long SESSION_TTL_SECONDS = 8L * 60 * 60;
+
+    private static String createSession(String email, String role, String name, String userId) {
+        byte[] raw = new byte[32];
+        SESSION_RANDOM.nextBytes(raw);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+        SESSIONS.put(token, new SessionInfo(email, role, name, userId));
+        return token;
+    }
+
+    private static String sessionCookieNameForRole(String role) {
+        String r = normalizeRoleName(role);
+        if (r.equals("administrator")) r = "admin";
+        StringBuilder safe = new StringBuilder();
+        for (int i = 0; i < r.length(); i++) {
+            char c = r.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) safe.append(c);
+        }
+        if (safe.length() == 0) safe.append("staff");
+        return SESSION_COOKIE_PREFIX + safe.toString().toUpperCase(Locale.ROOT);
+    }
+
+    private static String sessionCookie(String token, String role) {
+        return sessionCookieNameForRole(role) + "=" + token + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + SESSION_TTL_SECONDS;
+    }
+
+    private static String expiredSessionCookie(String cookieName) {
+        return cookieName + "=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0";
+    }
+
+    private static String cookieToken(HttpExchange exchange, String cookieName) {
+        List<String> cookies = exchange.getRequestHeaders().get("Cookie");
+        if (cookies != null) {
+            for (String header : cookies) {
+                for (String part : header.split(";")) {
+                    String p = part.trim();
+                    if (p.startsWith(cookieName + "=")) {
+                        return p.substring(cookieName.length() + 1).trim();
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String bearerTokenFromRequest(HttpExchange exchange) {
+        String auth = exchange.getRequestHeaders().getFirst("Authorization");
+        if (auth != null && auth.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return auth.substring(7).trim();
+        }
+        return null;
+    }
+
+    private static SessionInfo sessionFromCookie(HttpExchange exchange, String cookieName) {
+        String token = cookieToken(exchange, cookieName);
+        if (token == null || token.isEmpty()) return null;
+        return SESSIONS.get(token);
+    }
+
+    private static String normalizedRoleHint(String raw) {
+        return normalizeRoleName(raw == null ? "" : raw);
+    }
+
+    private static String portalHintForPath(String path) {
+        String p = path == null ? "" : path;
+        if (p.equals("/dashboard.html") || p.startsWith("/patient/") || p.startsWith("/api/patient/")) return "patient";
+        if (p.equals("/doctor-dashboard.html") || p.startsWith("/api/doctor/")) return "doctor";
+        if (p.equals("/nurse-dashboard.html") || p.startsWith("/api/nurse/")) return "nurse";
+        if (p.equals("/admin-dashboard.html") || p.equals("/admin.html") || p.startsWith("/api/admin/")) return "admin";
+        if (p.equals("/pharmacy-dashboard.html")) return "pharmacy";
+        if (p.equals("/lab-dashboard.html")) return "technician";
+        if (p.equals("/receptionist-dashboard.html") || p.startsWith("/api/receptionist/")) return "receptionist";
+        return "";
+    }
+
+    // The browser sends its role in X-Niramaya-Portal, so each tab uses its own role
+    // cookie. Without the header (page loads, direct calls) the path decides.
+    private static String sessionPortalHint(HttpExchange exchange) {
+        String fromHeader = normalizedRoleHint(exchange.getRequestHeaders().getFirst("X-Niramaya-Portal"));
+        if (!fromHeader.isEmpty()) return fromHeader;
+        if (exchange.getRequestURI() != null) return portalHintForPath(exchange.getRequestURI().getPath());
+        return "";
+    }
+
+    private static SessionInfo sessionForRoleCookie(HttpExchange exchange, String roleKey) {
+        SessionInfo s = sessionFromCookie(exchange, sessionCookieNameForRole(roleKey));
+        if (s == null) return null;
+        if (normalizeRoleName(s.role).equals(normalizeRoleName(roleKey))) return s;
+        return null;
+    }
+
+    private static SessionInfo getSession(HttpExchange exchange) {
+        String bearer = bearerTokenFromRequest(exchange);
+        if (bearer != null && !bearer.isEmpty()) {
+            SessionInfo bearerSession = SESSIONS.get(bearer);
+            if (bearerSession != null) return bearerSession;
+        }
+        String roleKey = sessionPortalHint(exchange);
+        if (!roleKey.isEmpty()) {
+            return sessionForRoleCookie(exchange, roleKey);
+        }
+        // No role hint: accept the first valid role cookie on this browser.
+        List<String> cookies = exchange.getRequestHeaders().get("Cookie");
+        if (cookies != null) {
+            for (String header : cookies) {
+                for (String part : header.split(";")) {
+                    String p = part.trim();
+                    int eq = p.indexOf('=');
+                    if (eq <= 0) continue;
+                    String name = p.substring(0, eq);
+                    if (!name.startsWith(SESSION_COOKIE_PREFIX)) continue;
+                    String token = p.substring(eq + 1).trim();
+                    if (token.isEmpty()) continue;
+                    SessionInfo s = SESSIONS.get(token);
+                    if (s != null) return s;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static void removeSession(HttpExchange exchange) {
+        String roleKey = sessionPortalHint(exchange);
+        if (!roleKey.isEmpty()) {
+            String cookieName = sessionCookieNameForRole(roleKey);
+            String token = cookieToken(exchange, cookieName);
+            if (token != null && !token.isEmpty()) SESSIONS.remove(token);
+            exchange.getResponseHeaders().add("Set-Cookie", expiredSessionCookie(cookieName));
+            return;
+        }
+        List<String> cookies = exchange.getRequestHeaders().get("Cookie");
+        if (cookies != null) {
+            for (String header : cookies) {
+                for (String part : header.split(";")) {
+                    String p = part.trim();
+                    int eq = p.indexOf('=');
+                    if (eq <= 0) continue;
+                    String name = p.substring(0, eq);
+                    if (!name.startsWith(SESSION_COOKIE_PREFIX)) continue;
+                    String token = p.substring(eq + 1).trim();
+                    if (!token.isEmpty()) SESSIONS.remove(token);
+                    exchange.getResponseHeaders().add("Set-Cookie", expiredSessionCookie(name));
+                }
+            }
+        }
+        for (String key : SESSION_ROLE_KEYS) {
+            exchange.getResponseHeaders().add("Set-Cookie", expiredSessionCookie(sessionCookieNameForRole(key)));
+        }
+    }
+
+    private static boolean isPublicApiPath(String path, String method) {
+        if (path.equals("/api/doctors") || path.startsWith("/api/doctors/")) {
+            return "GET".equalsIgnoreCase(method);
+        }
+        switch (path) {
+            case "/api/health":
+            case "/api/login":
+            case "/api/logout":
+            case "/api/login-status":
+            case "/api/register":
+            case "/api/send-otp":
+            case "/api/forgot-password":
+            case "/api/reset-password":
+            case "/api/contact/submit":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static String normalizeRoleName(String raw) {
+        String r = raw == null ? "" : raw.toLowerCase().trim();
+        if (r.equals("administrator")) return "admin";
+        if (r.equals("pharmacist") || r.equals("pharmacy staff")) return "pharmacy";
+        if (r.equals("lab_tech") || r.equals("lab technician") || r.equals("lab")) return "technician";
+        if (r.equals("reception")) return "receptionist";
+        return r;
+    }
+
+    private static boolean isStaffPortalRole(String normalizedRole) {
+        switch (normalizedRole) {
+            case "admin":
+            case "doctor":
+            case "nurse":
+            case "technician":
+            case "pharmacy":
+            case "receptionist":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static String dashboardPathForRole(String rawRole) {
+        switch (normalizeRoleName(rawRole)) {
+            case "admin": return "/admin-dashboard.html";
+            case "doctor": return "/doctor-dashboard.html";
+            case "nurse": return "/nurse-dashboard.html";
+            case "pharmacy": return "/pharmacy-dashboard.html";
+            case "technician": return "/lab-dashboard.html";
+            case "receptionist": return "/receptionist-dashboard.html";
+            case "patient": return "/dashboard.html";
+            default: return null;
+        }
+    }
+
+    private static List<String> protectedPageRoles(String servedName) {
+        switch (servedName) {
+            case "dashboard.html": return Arrays.asList("patient");
+            case "admin-dashboard.html":
+            case "admin.html": return Arrays.asList("admin");
+            case "doctor-dashboard.html": return Arrays.asList("doctor");
+            case "nurse-dashboard.html": return Arrays.asList("nurse");
+            case "pharmacy-dashboard.html": return Arrays.asList("pharmacy");
+            case "lab-dashboard.html": return Arrays.asList("technician");
+            case "receptionist-dashboard.html": return Arrays.asList("receptionist");
+            case "telemedicine.html": return Arrays.asList("doctor", "patient");
+            default: return null;
+        }
+    }
+
+    private static void sendRedirect(HttpExchange exchange, String location) throws IOException {
+        exchange.getResponseHeaders().set("Location", location);
+        exchange.sendResponseHeaders(302, -1);
+        exchange.close();
+    }
+
+    private static boolean roleAllowed(String path, String method, String rawRole) {
+        String r = normalizeRoleName(rawRole);
+        if (r.isEmpty()) return false;
+        if (r.contains("admin")) return true;
+
+        if (path.equals("/api/doctors") || path.startsWith("/api/doctors/")) return false;
+        if (path.startsWith("/api/debug/")) return false;
+        if (path.startsWith("/api/admin/db-manager")) return false;
+        if (path.startsWith("/api/receptionist/")) return r.equals("receptionist");
+        if (path.startsWith("/api/admin/")) {
+            return r.equals("receptionist") && path.equals("/api/admin/mark-appointment-paid");
+        }
+        if (path.startsWith("/api/nurse/")) return r.equals("nurse");
+        if (path.startsWith("/api/doctor/")) {
+            if (path.equals("/api/doctor/availability")) return true;
+            return r.equals("doctor");
+        }
+        if (path.startsWith("/api/pharmacy/")) {
+            switch (path) {
+                case "/api/pharmacy/add-medicine":
+                case "/api/pharmacy/edit-medicine":
+                case "/api/pharmacy/delete-medicine":
+                case "/api/pharmacy/update-stock":
+                case "/api/pharmacy/update-status":
+                case "/api/pharmacy/complete-order":
+                case "/api/pharmacy/generate-bill":
+                    return r.equals("pharmacy");
+                default:
+                    return true;
+            }
+        }
+        if (path.equals("/api/lab/complete-test")) return r.equals("technician");
+        if (path.startsWith("/api/patient/")) return r.equals("patient");
+        return true;
+    }
+
+    private static void migrateLegacyPassword(String email, String rawPassword) {
+        if (email == null || email.isEmpty() || rawPassword == null || rawPassword.isEmpty()) return;
+        String[] tables = {"users", "doctors", "nurses", "pharmacy_staff", "lab_technicians", "staff"};
+        String newHash = PasswordUtil.hash(rawPassword);
+        try (Connection conn = DBConnection.getConnection()) {
+            for (String table : tables) {
+                try (PreparedStatement sel = conn.prepareStatement(
+                        "SELECT password FROM " + table + " WHERE LOWER(email) = LOWER(?)")) {
+                    sel.setString(1, email);
+                    try (ResultSet rs = sel.executeQuery()) {
+                        if (rs.next()) {
+                            String stored = rs.getString(1);
+                            if (PasswordUtil.needsRehash(stored) && PasswordUtil.verify(rawPassword, stored)) {
+                                try (PreparedStatement upd = conn.prepareStatement(
+                                        "UPDATE " + table + " SET password = ? WHERE LOWER(email) = LOWER(?)")) {
+                                    upd.setString(1, newHash);
+                                    upd.setString(2, email);
+                                    upd.executeUpdate();
+                                }
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {}
+            }
+        } catch (Exception ignored) {}
     }
 
     private static final Map<String, DemoUser> USERS = new HashMap<>();
@@ -113,6 +412,19 @@ public class Server {
         @Override
         public void doFilter(HttpExchange exchange, Chain chain) throws IOException {
             System.out.println("[HTTP REQ] " + new Date() + " | Method: " + exchange.getRequestMethod() + " | URI: " + exchange.getRequestURI());
+            String path = exchange.getRequestURI() != null ? exchange.getRequestURI().getPath() : null;
+            String method = exchange.getRequestMethod();
+            if (path != null && path.startsWith("/api/") && !isPublicApiPath(path, method)) {
+                SessionInfo session = getSession(exchange);
+                if (session == null) {
+                    send(exchange, 401, "application/json", "{\"success\":false,\"authRequired\":true,\"message\":\"Please sign in to continue.\"}");
+                    return;
+                }
+                if (!roleAllowed(path, method, session.role)) {
+                    send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You do not have permission to do this action.\"}");
+                    return;
+                }
+            }
             try {
                 chain.doFilter(exchange);
             } catch (Exception ex) {
@@ -143,6 +455,7 @@ public class Server {
         addRoute(server, "/api/login", new LoginHandler());
         addRoute(server, "/api/login-status", new LoginStatusHandler());
         addRoute(server, "/api/logout", new LogoutHandler());
+        addRoute(server, "/api/auth/session", new SessionInfoHandler());
         addRoute(server, "/api/register", new RegisterHandler());
         addRoute(server, "/api/send-otp", new OtpHandler());
         addRoute(server, "/api/forgot-password", new ForgotPasswordHandler());
@@ -341,22 +654,91 @@ public class Server {
                 requestPath = "/index.html";
             }
 
+            // Separate portal routes. The old combined login page now redirects to the Patient Portal.
+            if (requestPath.equals("/login") || requestPath.equals("/login.html")
+                    || requestPath.equals("/patient") || requestPath.equals("/patient/")) {
+                sendRedirect(exchange, "/patient/login");
+                return;
+            }
+            if (requestPath.equals("/register") || requestPath.equals("/register.html")) {
+                sendRedirect(exchange, "/patient/register");
+                return;
+            }
+            if (requestPath.equals("/admin") || requestPath.equals("/admin/")) {
+                sendRedirect(exchange, "/admin/login");
+                return;
+            }
+            if (requestPath.equals("/admin/register") || requestPath.equals("/admin/register.html")) {
+                send(exchange, 404, "text/plain", "404 Not Found");
+                return;
+            }
+
+            // Generated medical reports need a signed-in user
+            boolean isReportRequest = requestPath.startsWith("/Reports/") || requestPath.startsWith("/reports/");
+            if (isReportRequest && getSession(exchange) == null) {
+                send(exchange, 401, "application/json", "{\"success\":false,\"authRequired\":true,\"message\":\"Please sign in to view reports.\"}");
+                return;
+            }
+
             // Remove leading slash for safe cross-platform resolution
             String cleanPath = requestPath.startsWith("/") ? requestPath.substring(1) : requestPath;
             Path filePath = PUBLIC_DIR.resolve(cleanPath).normalize();
+            if (!filePath.startsWith(PUBLIC_DIR)) {
+                send(exchange, 403, "text/plain", "403 Forbidden");
+                return;
+            }
 
             // Fallback check directly in public/ folder
             if (!Files.exists(filePath)) {
-                filePath = Paths.get("public", cleanPath).toAbsolutePath().normalize();
+                Path fallbackPath = Paths.get("public", cleanPath).toAbsolutePath().normalize();
+                if (fallbackPath.startsWith(PUBLIC_DIR)) filePath = fallbackPath;
+            }
+
+            // Clean URLs such as /patient/login map to patient/login.html
+            if (!Files.exists(filePath) && !cleanPath.endsWith("/")) {
+                String lastSeg = cleanPath.contains("/") ? cleanPath.substring(cleanPath.lastIndexOf('/') + 1) : cleanPath;
+                if (!lastSeg.contains(".")) {
+                    Path htmlPath = PUBLIC_DIR.resolve(cleanPath + ".html").normalize();
+                    if (htmlPath.startsWith(PUBLIC_DIR) && Files.exists(htmlPath)) filePath = htmlPath;
+                }
+            }
+
+            // Server-side protection for role dashboards (direct URL access)
+            if (Files.exists(filePath) && !Files.isDirectory(filePath)) {
+                String servedName = filePath.getFileName().toString().toLowerCase();
+                List<String> requiredRoles = protectedPageRoles(servedName);
+                if (requiredRoles != null) {
+                    SessionInfo pageSession = getSession(exchange);
+                    if (pageSession == null) {
+                        sendRedirect(exchange, requiredRoles.contains("patient") ? "/patient/login" : "/admin/login");
+                        return;
+                    }
+                    String sessionRole = normalizeRoleName(pageSession.role);
+                    if (!requiredRoles.contains(sessionRole)) {
+                        String ownDash = dashboardPathForRole(sessionRole);
+                        if (ownDash != null && !ownDash.equals("/" + servedName)) {
+                            sendRedirect(exchange, ownDash);
+                        } else {
+                            sendRedirect(exchange, "patient".equals(sessionRole) ? "/patient/login" : "/admin/login");
+                        }
+                        return;
+                    }
+                }
             }
 
             // Check if requesting from root Reports directory
             if (!Files.exists(filePath)
                     && (requestPath.startsWith("/Reports/") || requestPath.startsWith("/reports/"))) {
                 String sub = requestPath.replaceFirst("(?i)^/reports/", "");
-                filePath = Paths.get("Reports").resolve(sub).toAbsolutePath().normalize();
+                Path reportPath = REPORTS_DIR.resolve(sub).normalize();
+                if (!reportPath.startsWith(REPORTS_DIR)) {
+                    send(exchange, 403, "text/plain", "403 Forbidden");
+                    return;
+                }
+                filePath = reportPath;
                 if (!Files.exists(filePath)) {
-                    filePath = Paths.get("public", "Reports", sub).toAbsolutePath().normalize();
+                    Path pubReportPath = PUBLIC_DIR.resolve("Reports").resolve(sub).normalize();
+                    if (pubReportPath.startsWith(PUBLIC_DIR)) filePath = pubReportPath;
                 }
             }
 
@@ -434,7 +816,7 @@ public class Server {
             }
 
             exchange.getResponseHeaders().set("Content-Type", ct);
-            exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
+            exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
 
             String query = exchange.getRequestURI().getQuery();
             boolean isDownload = query != null && (query.contains("download=true") || query.contains("download=1"));
@@ -490,6 +872,37 @@ public class Server {
         }
     }
 
+    // Finds a patient by patient ID, email, or mobile number (with or without +91/spaces)
+    private static Patient resolvePatientForLogin(String identifier) {
+        if (identifier == null || identifier.trim().isEmpty()) return null;
+        String id = identifier.trim();
+        String lower = id.toLowerCase();
+        String sql = "SELECT * FROM patients WHERE LOWER(patient_id) = ? OR LOWER(email) = ?";
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, lower);
+            ps.setString(2, lower);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return new Patient(rs.getString("patient_id"), rs.getString("name"), rs.getString("email"),
+                            rs.getString("phone"), rs.getInt("age"), rs.getString("gender"), rs.getString("blood_group"));
+                }
+            }
+        } catch (Exception ignored) {}
+        String digits = id.replaceAll("[^0-9]", "");
+        if (digits.length() > 10) digits = digits.substring(digits.length() - 10);
+        if (digits.length() >= 10) {
+            try {
+                for (Patient p : patientDAO.getAllPatients()) {
+                    String pd = p.getPhone() == null ? "" : p.getPhone().replaceAll("[^0-9]", "");
+                    if (pd.length() > 10) pd = pd.substring(pd.length() - 10);
+                    if (pd.length() >= 10 && pd.equals(digits)) return p;
+                }
+            } catch (Exception ignored) {}
+        }
+        return null;
+    }
+
     // POST /api/login
     static class LoginHandler implements HttpHandler {
         @Override
@@ -501,7 +914,7 @@ public class Server {
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             Map<String, String> fields = parseJsonFlat(body);
 
-            String email = fields.getOrDefault("email", "").trim().toLowerCase();
+            String email = fields.getOrDefault("identifier", fields.getOrDefault("email", "")).trim().toLowerCase();
             String password = fields.getOrDefault("password", "");
             String portal = fields.getOrDefault("portal", "").trim().toLowerCase();
             String hashedPassword = hashPassword(password);
@@ -532,7 +945,7 @@ public class Server {
             // 0. Check for Demo Accounts
             if (USERS.containsKey(email)) {
                 DemoUser user = USERS.get(email);
-                if (user.password.equals(password) || "demo1234".equals(password)) {
+                if (PasswordUtil.verify(password, user.password)) {
                     authenticated = true;
                     role = user.role;
                     name = user.name;
@@ -552,7 +965,7 @@ public class Server {
             // Priority check for targeted role
             if (!authenticated && checkDocFirst) {
                 Doctor doc = doctorDAO.getDoctorByIdOrEmail(email);
-                if (doc != null && (password.equals(doc.getPassword()) || hashedPassword.equalsIgnoreCase(doc.getPassword()) || "demo1234".equals(password))) {
+                if (doc != null && PasswordUtil.verify(password, doc.getPassword())) {
                     authenticated = true;
                     role = "doctor";
                     name = doc.getName();
@@ -565,7 +978,7 @@ public class Server {
 
             if (!authenticated && checkPharmFirst) {
                 PharmacyStaff staff = pharmacyStaffDAO.getStaffByEmail(email);
-                if (staff != null && (password.equals(staff.getPassword()) || hashedPassword.equalsIgnoreCase(staff.getPassword()) || "demo1234".equals(password))) {
+                if (staff != null && PasswordUtil.verify(password, staff.getPassword())) {
                     authenticated = true;
                     role = "pharmacy";
                     name = staff.getName();
@@ -578,7 +991,7 @@ public class Server {
 
             if (!authenticated && checkLabFirst) {
                 LabTechnician tech = labTechnicianDAO.getTechnicianByEmail(email);
-                if (tech != null && (password.equals(tech.getPassword()) || hashedPassword.equalsIgnoreCase(tech.getPassword()) || "demo1234".equals(password))) {
+                if (tech != null && PasswordUtil.verify(password, tech.getPassword())) {
                     authenticated = true;
                     role = "technician";
                     name = tech.getName();
@@ -590,7 +1003,7 @@ public class Server {
 
             if (!authenticated && checkNurseFirst) {
                 Nurse nurse = nurseDAO.getNurseByEmail(email);
-                if (nurse != null && (password.equals(nurse.getPassword()) || hashedPassword.equalsIgnoreCase(nurse.getPassword()) || "demo1234".equals(password))) {
+                if (nurse != null && PasswordUtil.verify(password, nurse.getPassword())) {
                     authenticated = true;
                     role = "nurse";
                     name = nurse.getName();
@@ -605,8 +1018,7 @@ public class Server {
                 Staff staffMember = staffDAO.getStaffByCodeOrEmail(email);
                 if (staffMember != null) {
                     String sPass = staffMember.getPassword();
-                    if (sPass == null || sPass.isEmpty()) sPass = "demo1234";
-                    if (password.equals(sPass) || hashedPassword.equalsIgnoreCase(sPass) || "demo1234".equals(password)) {
+                    if (sPass != null && !sPass.isEmpty() && PasswordUtil.verify(password, sPass)) {
                         authenticated = true;
                         String stRole = staffMember.getRole();
                         if (stRole == null || stRole.isEmpty()) stRole = "staff";
@@ -618,16 +1030,23 @@ public class Server {
                 }
             }
 
+            // Resolve patient by patient ID / mobile number / email so any of them can log in
+            String userEmailKey = email;
+            Patient loginPatient = resolvePatientForLogin(email);
+            if (loginPatient != null && loginPatient.getEmail() != null && !loginPatient.getEmail().isEmpty()) {
+                userEmailKey = loginPatient.getEmail().trim().toLowerCase();
+            }
+
             // Default check in users table (primary for patients)
             if (!authenticated) {
                 String userSql = "SELECT * FROM users WHERE LOWER(email) = LOWER(?)";
                 try (Connection conn = DBConnection.getConnection();
                      PreparedStatement ps = conn.prepareStatement(userSql)) {
-                    ps.setString(1, email);
+                    ps.setString(1, userEmailKey);
                     try (ResultSet rs = ps.executeQuery()) {
                         if (rs.next()) {
                             String dbPass = rs.getString("password");
-                            if (password.equals(dbPass) || hashedPassword.equalsIgnoreCase(dbPass) || "demo1234".equals(password)) {
+                            if (PasswordUtil.verify(password, dbPass)) {
                                 authenticated = true;
                                 role = rs.getString("role");
                                 name = rs.getString("name");
@@ -640,10 +1059,22 @@ public class Server {
                 }
             }
 
+            if (authenticated && "patient".equalsIgnoreCase(role)) {
+                if (loginPatient == null) loginPatient = patientDAO.getPatientByIdOrEmail(userEmailKey);
+                if (loginPatient == null) loginPatient = patientDAO.getPatientByIdOrEmail(email);
+                if (loginPatient != null) {
+                    name = loginPatient.getName() != null ? loginPatient.getName() : name;
+                    phone = loginPatient.getPhone() != null ? loginPatient.getPhone() : phone;
+                    userId = loginPatient.getPatientId();
+                    age = String.valueOf(loginPatient.getAge());
+                    gender = loginPatient.getGender() != null ? loginPatient.getGender() : gender;
+                }
+            }
+
             // Fallback checks across remaining tables if still not authenticated
             if (!authenticated && !checkDocFirst) {
                 Doctor doc = doctorDAO.getDoctorByIdOrEmail(email);
-                if (doc != null && (password.equals(doc.getPassword()) || hashedPassword.equalsIgnoreCase(doc.getPassword()) || "demo1234".equals(password))) {
+                if (doc != null && PasswordUtil.verify(password, doc.getPassword())) {
                     authenticated = true;
                     role = "doctor";
                     name = doc.getName();
@@ -656,7 +1087,7 @@ public class Server {
 
             if (!authenticated && !checkPharmFirst) {
                 PharmacyStaff staff = pharmacyStaffDAO.getStaffByEmail(email);
-                if (staff != null && (password.equals(staff.getPassword()) || hashedPassword.equalsIgnoreCase(staff.getPassword()) || "demo1234".equals(password))) {
+                if (staff != null && PasswordUtil.verify(password, staff.getPassword())) {
                     authenticated = true;
                     role = "pharmacy";
                     name = staff.getName();
@@ -669,7 +1100,7 @@ public class Server {
 
             if (!authenticated && !checkLabFirst) {
                 LabTechnician tech = labTechnicianDAO.getTechnicianByEmail(email);
-                if (tech != null && (password.equals(tech.getPassword()) || hashedPassword.equalsIgnoreCase(tech.getPassword()) || "demo1234".equals(password))) {
+                if (tech != null && PasswordUtil.verify(password, tech.getPassword())) {
                     authenticated = true;
                     role = "technician";
                     name = tech.getName();
@@ -681,7 +1112,7 @@ public class Server {
 
             if (!authenticated && !checkNurseFirst) {
                 Nurse nurse = nurseDAO.getNurseByEmail(email);
-                if (nurse != null && (password.equals(nurse.getPassword()) || hashedPassword.equalsIgnoreCase(nurse.getPassword()) || "demo1234".equals(password))) {
+                if (nurse != null && PasswordUtil.verify(password, nurse.getPassword())) {
                     authenticated = true;
                     role = "nurse";
                     name = nurse.getName();
@@ -696,8 +1127,7 @@ public class Server {
                 Staff staffMember = staffDAO.getStaffByCodeOrEmail(email);
                 if (staffMember != null) {
                     String sPass = staffMember.getPassword();
-                    if (sPass == null || sPass.isEmpty()) sPass = "demo1234";
-                    if (password.equals(sPass) || hashedPassword.equalsIgnoreCase(sPass) || "demo1234".equals(password)) {
+                    if (sPass != null && !sPass.isEmpty() && PasswordUtil.verify(password, sPass)) {
                         authenticated = true;
                         String stRole = staffMember.getRole();
                         if (stRole == null || stRole.isEmpty()) stRole = "staff";
@@ -710,9 +1140,9 @@ public class Server {
             }
 
             if (authenticated) {
-                String cleanRole = role.toLowerCase().trim();
+                String cleanRole = normalizeRoleName(role);
 
-                // Role-based cross-portal enforcement
+                // Role-based cross-portal enforcement (the role comes from the server database only)
                 if ("patient".equals(portal) && !"patient".equals(cleanRole)) {
                     String mismatchMsg = "This account is not authorized for the Patient Portal. Please use Administration Login.";
                     String json = String.format("{\"success\":false,\"roleMismatch\":true,\"message\":\"%s\"}", escape(mismatchMsg));
@@ -720,23 +1150,20 @@ public class Server {
                     return;
                 }
 
-                if (("admin".equals(portal) || "staff".equals(portal)) && "patient".equals(cleanRole)) {
-                    String mismatchMsg = "This account is not authorized for the Administration Portal. Please use Patient Login.";
+                if (("admin".equals(portal) || "staff".equals(portal)) && !isStaffPortalRole(cleanRole)) {
+                    String mismatchMsg = "This account is not authorized for the Administration Portal. Only hospital staff accounts may sign in here. Patients must use Patient Login.";
                     String json = String.format("{\"success\":false,\"roleMismatch\":true,\"message\":\"%s\"}", escape(mismatchMsg));
                     send(exchange, 200, "application/json", json);
                     return;
                 }
 
-                // Determine target dashboard
-                String targetDash = "dashboard.html";
-                if ("doctor".equals(cleanRole)) targetDash = "doctor-dashboard.html";
-                else if ("nurse".equals(cleanRole)) targetDash = "nurse-dashboard.html";
-                else if ("technician".equals(cleanRole) || "lab_tech".equals(cleanRole)) targetDash = "lab-dashboard.html";
-                else if ("pharmacy".equals(cleanRole) || "pharmacist".equals(cleanRole)) targetDash = "pharmacy-dashboard.html";
-                else if ("admin".equals(cleanRole) || "administrator".equals(cleanRole)) targetDash = "admin-dashboard.html";
-                else if ("receptionist".equals(cleanRole) || "reception".equals(cleanRole)) targetDash = "receptionist-dashboard.html";
+                // Determine target dashboard from the server-side role
+                String targetDash = dashboardPathForRole(cleanRole);
+                if (targetDash == null) targetDash = "/dashboard.html";
+                if (targetDash.startsWith("/")) targetDash = targetDash.substring(1);
 
-                final String finalUserId = userId.isEmpty() ? email : userId;
+                final String finalUserId = userId.isEmpty() ? userEmailKey : userId;
+                migrateLegacyPassword(userEmailKey, password);
                 final String finalName = name;
                 final String finalRole = cleanRole;
                 java.util.concurrent.CompletableFuture.runAsync(() -> 
@@ -747,9 +1174,10 @@ public class Server {
                 int currentFailures = loginSecurityDAO.getFailedAttempts(email);
                 int remainingAttempts = Math.max(0, LoginSecurityDAO.MAX_FAILED_ATTEMPTS - currentFailures);
 
+                exchange.getResponseHeaders().add("Set-Cookie", sessionCookie(createSession(userEmailKey, cleanRole, name, finalUserId), cleanRole));
                 String json = String.format(
                     "{\"success\":true,\"role\":\"%s\",\"name\":\"%s\",\"email\":\"%s\",\"age\":\"%s\",\"gender\":\"%s\",\"weight\":\"70\",\"height\":\"170\",\"phone\":\"%s\",\"patientId\":\"%s\",\"targetDashboard\":\"%s\",\"remainingAttempts\":%d,\"isNewUser\":false}",
-                    escape(cleanRole), escape(name), escape(email), escape(age), escape(gender), escape(phone), escape(userId.isEmpty() ? "PT1001" : userId), escape(targetDash), remainingAttempts);
+                    escape(cleanRole), escape(name), escape(userEmailKey), escape(age), escape(gender), escape(phone), escape(userId.isEmpty() ? "PT1001" : userId), escape(targetDash), remainingAttempts);
                 send(exchange, 200, "application/json", json);
             } else {
                 // Record failed login attempt atomically in server database
@@ -816,39 +1244,82 @@ public class Server {
 
             String name = fields.getOrDefault("name", "").trim();
             String phone = fields.getOrDefault("phone", "").trim();
-            String ageStr = fields.getOrDefault("age", "30").trim();
-            String gender = fields.getOrDefault("gender", "Male").trim();
+            String ageStr = fields.getOrDefault("age", "").trim();
+            String gender = fields.getOrDefault("gender", "").trim();
             String email = fields.getOrDefault("email", "").trim().toLowerCase();
             String password = fields.getOrDefault("password", "");
+            String confirmPassword = fields.getOrDefault("confirmPassword", fields.getOrDefault("confirm_password", "")).trim();
+            String termsRaw = fields.getOrDefault("terms", fields.getOrDefault("termsAccepted", "")).trim().toLowerCase();
             String qualification = fields.getOrDefault("qualification", "").trim();
             String roleReq = fields.getOrDefault("role", "patient").trim().toLowerCase();
 
-            // Validate mandatory fields
-            if (name.isEmpty() || phone.isEmpty() || email.isEmpty() || password.isEmpty() || qualification.isEmpty()) {
-                send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"All fields (Full Name, Phone Number, Age, Gender, Email, Password, Qualification) are mandatory!\"}");
+            // Public self-registration is for patients only. Staff accounts are created by an Admin
+            // through the existing staff management workflow (/api/admin/staff).
+            if (!roleReq.isEmpty() && !"patient".equals(roleReq)) {
+                send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"Public registration is only available for patients. Staff accounts are created by the hospital administrator.\"}");
                 return;
             }
+            String role = "patient";
 
-            // Validate Duplicate Email in Database
-            boolean duplicate = false;
-            String checkSql = "SELECT email FROM users WHERE LOWER(email) = LOWER(?) UNION SELECT email FROM doctors WHERE LOWER(email) = LOWER(?) UNION SELECT email FROM pharmacy_staff WHERE LOWER(email) = LOWER(?) UNION SELECT email FROM lab_technicians WHERE LOWER(email) = LOWER(?)";
-            try (Connection conn = DBConnection.getConnection();
-                 PreparedStatement ps = conn.prepareStatement(checkSql)) {
-                ps.setString(1, email);
-                ps.setString(2, email);
-                ps.setString(3, email);
-                ps.setString(4, email);
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        duplicate = true;
-                    }
+            // Validate fields per role
+            String phoneDigits = phone.replaceAll("[^0-9]", "");
+            if (phoneDigits.length() > 10) phoneDigits = phoneDigits.substring(phoneDigits.length() - 10);
+            if ("patient".equals(role)) {
+                int parsedAge = 0;
+                try { parsedAge = Integer.parseInt(ageStr); } catch (Exception ignored) {}
+                boolean termsOk = termsRaw.equals("true") || termsRaw.equals("on") || termsRaw.equals("1") || termsRaw.equals("yes");
+                boolean emailOk = email.isEmpty() || email.contains("@");
+                if (name.isEmpty() || phoneDigits.length() != 10 || parsedAge < 1 || parsedAge > 120 || gender.isEmpty()
+                        || password.length() < 6 || !password.equals(confirmPassword) || !termsOk || !emailOk) {
+                    send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"Please fill all required fields correctly: Full Name, Gender, Age (1-120), 10-digit Mobile Number, Password (minimum 6 characters, both entries must match), and accept the Terms and Conditions.\"}");
+                    return;
                 }
-            } catch (SQLException e) {
-                System.err.println("Error checking duplicate email: " + e.getMessage());
+            } else {
+                if (name.isEmpty() || phone.isEmpty() || email.isEmpty() || password.isEmpty() || qualification.isEmpty()) {
+                    send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"All fields (Full Name, Phone Number, Age, Gender, Email, Password, Qualification) are mandatory!\"}");
+                    return;
+                }
+            }
+
+            // Duplicate checks (mobile number and email) in the database
+            boolean duplicate = false;
+            String duplicateMsg = "";
+            if ("patient".equals(role)) {
+                try (Connection conn = DBConnection.getConnection();
+                     PreparedStatement ps = conn.prepareStatement("SELECT patient_id FROM patients WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(phone,''),' ',''),'-',''),'+',''),'(',''),')','') LIKE ?")) {
+                    ps.setString(1, "%" + phoneDigits);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            duplicate = true;
+                            duplicateMsg = "This mobile number is already registered. Please log in with this mobile number.";
+                        }
+                    }
+                } catch (SQLException e) {
+                    System.err.println("Error checking duplicate patient phone: " + e.getMessage());
+                }
+            }
+            if (!duplicate && !email.isEmpty()) {
+                String checkSql = "SELECT email FROM users WHERE LOWER(email) = LOWER(?) UNION SELECT email FROM patients WHERE LOWER(email) = LOWER(?) UNION SELECT email FROM doctors WHERE LOWER(email) = LOWER(?) UNION SELECT email FROM pharmacy_staff WHERE LOWER(email) = LOWER(?) UNION SELECT email FROM lab_technicians WHERE LOWER(email) = LOWER(?)";
+                try (Connection conn = DBConnection.getConnection();
+                     PreparedStatement ps = conn.prepareStatement(checkSql)) {
+                    ps.setString(1, email);
+                    ps.setString(2, email);
+                    ps.setString(3, email);
+                    ps.setString(4, email);
+                    ps.setString(5, email);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            duplicate = true;
+                            duplicateMsg = "Duplicate email! An account with email address '" + email + "' is already registered.";
+                        }
+                    }
+                } catch (SQLException e) {
+                    System.err.println("Error checking duplicate email: " + e.getMessage());
+                }
             }
 
             if (duplicate) {
-                send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"Duplicate email! An account with email address '" + escape(email) + "' is already registered.\"}");
+                send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"" + escape(duplicateMsg) + "\"}");
                 return;
             }
 
@@ -856,11 +1327,6 @@ public class Server {
             try { age = Integer.parseInt(ageStr); } catch (Exception ignored) {}
 
             String hashedPassword = hashPassword(password);
-            String role = "patient";
-            if ("doctor".equals(roleReq) || email.endsWith("@doctor.in")) role = "doctor";
-            else if ("pharmacy".equals(roleReq) || "pharmacy staff".equals(roleReq) || "pharmacist".equals(roleReq) || email.endsWith("@pharmacy.in")) role = "pharmacy";
-            else if ("technician".equals(roleReq) || "lab technician".equals(roleReq) || "lab_tech".equals(roleReq) || email.endsWith("@tech.in")) role = "technician";
-            else if ("nurse".equals(roleReq) || email.endsWith("@nurse.in")) role = "nurse";
 
             String nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
             boolean success = false;
@@ -901,8 +1367,10 @@ public class Server {
 
             } else {
                 assignedId = "PT" + (100000 + new Random().nextInt(900000));
-                Patient p = new Patient(assignedId, name, email, phone, age, gender, "O+");
-                success = patientDAO.createPatient(p);
+                if (email.isEmpty()) email = assignedId.toLowerCase() + "@patient.niramaya.local";
+                Patient p = new Patient(assignedId, name, email, phone, age, gender, "");
+                boolean patientOk = patientDAO.createPatient(p);
+                boolean userOk = false;
                 try (Connection conn = DBConnection.getConnection();
                      PreparedStatement ps = conn.prepareStatement(DBConnection.isPostgreSQL() ?
                          "INSERT INTO users (email, password, role, name, phone) VALUES (?, ?, 'patient', ?, ?) ON CONFLICT (email) DO NOTHING" :
@@ -911,17 +1379,25 @@ public class Server {
                     ps.setString(2, hashedPassword);
                     ps.setString(3, name);
                     ps.setString(4, phone);
-                    ps.executeUpdate();
+                    userOk = ps.executeUpdate() > 0;
                 } catch (Exception ignored) {}
+                success = patientOk && userOk;
             }
 
             if (success) {
+                String targetDash = "dashboard.html";
+                if ("doctor".equals(role)) targetDash = "doctor-dashboard.html";
+                else if ("nurse".equals(role)) targetDash = "nurse-dashboard.html";
+                else if ("technician".equals(role)) targetDash = "lab-dashboard.html";
+                else if ("pharmacy".equals(role)) targetDash = "pharmacy-dashboard.html";
+                exchange.getResponseHeaders().add("Set-Cookie", sessionCookie(createSession(email, role, name, assignedId), role));
                 String json = String.format(
-                    "{\"success\":true,\"role\":\"%s\",\"name\":\"%s\",\"email\":\"%s\",\"assignedId\":\"%s\",\"patientId\":\"%s\",\"doctorId\":\"%s\",\"message\":\"Registration successful! Registered as %s.\"}",
-                    escape(role), escape(name), escape(email), escape(assignedId), escape(assignedId), escape(assignedId), escape(role));
+                    "{\"success\":true,\"role\":\"%s\",\"name\":\"%s\",\"email\":\"%s\",\"phone\":\"%s\",\"age\":\"%d\",\"gender\":\"%s\",\"assignedId\":\"%s\",\"patientId\":\"%s\",\"doctorId\":\"%s\",\"targetDashboard\":\"%s\",\"message\":\"Registration successful! Registered as %s.\"}",
+                    escape(role), escape(name), escape(email), escape(phone), age, escape(gender), escape(assignedId),
+                    escape("patient".equals(role) ? assignedId : ""), escape("doctor".equals(role) ? assignedId : ""), escape(targetDash), escape(role));
                 send(exchange, 200, "application/json", json);
             } else {
-                send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"Failed to save registration record into Neon PostgreSQL database.\"}");
+                send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"Failed to save registration record to the server database.\"}");
             }
         }
     }
@@ -1093,22 +1569,7 @@ public class Server {
                     list = appointmentDAO.getAllAppointments();
                 }
 
-                StringBuilder sb = new StringBuilder("[");
-                for (int i = 0; i < list.size(); i++) {
-                    Appointment a = list.get(i);
-                    String pName = a.getPatientName() != null && !a.getPatientName().isEmpty() ? a.getPatientName() : "Patient";
-                    String apptType = a.getAppointmentType() != null && !a.getAppointmentType().isEmpty() ? a.getAppointmentType() : "Online Booking";
-                    sb.append(String.format(
-                            "{\"appointmentId\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"doctorId\":\"%s\",\"doctorName\":\"%s\",\"department\":\"%s\",\"date\":\"%s\",\"time\":\"%s\",\"status\":\"%s\",\"paymentStatus\":\"%s\",\"appointmentType\":\"%s\"}",
-                            escape(a.getAppointmentId()), escape(a.getPatientId()), escape(pName), escape(a.getDoctorId()),
-                            escape(a.getDoctorName()),
-                            escape(a.getDepartment()), escape(a.getAppointmentDate()), escape(a.getAppointmentTime()),
-                            escape(a.getStatus()), escape(a.getPaymentStatus()), escape(apptType)));
-                    if (i < list.size() - 1)
-                        sb.append(",");
-                }
-                sb.append("]");
-                send(exchange, 200, "application/json", sb.toString());
+                send(exchange, 200, "application/json", formatAppointmentsJsonList(list));
             } else if ("POST".equalsIgnoreCase(exchange.getRequestMethod())) {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 Map<String, String> fields = parseJsonFlat(body);
@@ -1129,11 +1590,11 @@ public class Server {
                 String dName = fields.getOrDefault("doctorName", "");
                 if (dName.isEmpty() && !docId.isEmpty()) {
                     try {
-                        com.hospital.model.Doctor d = doctorDAO.getDoctorById(docId);
+                        com.hospital.model.Doctor d = doctorDAO.getDoctorByIdOrEmail(docId);
                         if (d != null && d.getName() != null) dName = d.getName();
                     } catch (Exception ignored) {}
                 }
-                if (dName.isEmpty() || dName.contains("Attending") || dName.equalsIgnoreCase("Doctor")) dName = "Dr. Srivatsan (MD)";
+                if (dName.isEmpty() || dName.contains("Attending") || dName.equalsIgnoreCase("Doctor")) dName = "Doctor";
                 String dept = fields.getOrDefault("department", "General Medicine");
                 String date = fields.getOrDefault("appointmentDate", fields.getOrDefault("date", "Today"));
                 String time = fields.getOrDefault("appointmentTime", fields.getOrDefault("time", "10:00 AM"));
@@ -1164,8 +1625,8 @@ public class Server {
                 boolean ok = appointmentDAO.createAppointment(appt);
 
                 Map<String, String> nurseAssign = nurseDAO.assignNurseToAppointment(apptId, pId, docId, dName, dept, date, time);
-                String assignedNurseId = nurseAssign.getOrDefault("nurseId", "NUR10084");
-                String assignedNurseName = nurseAssign.getOrDefault("nurseName", "Nurse Priya Sharma");
+                String assignedNurseId = nurseAssign.getOrDefault("nurseId", "");
+                String assignedNurseName = nurseAssign.getOrDefault("nurseName", "");
 
                 String meetingId = "MTG-" + (100000 + new Random().nextInt(900000));
                 String meetingRoom = "Niramaya-Room-" + meetingId.substring(4);
@@ -1879,20 +2340,72 @@ public class Server {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 Map<String, String> fields = parseJsonFlat(body);
 
+                SessionInfo rxSession = getSession(exchange);
+                String rxRole = rxSession != null ? rxSession.role.toLowerCase() : "";
+
                 String rxId = fields.getOrDefault("prescriptionId", fields.getOrDefault("rxId", "RX-" + (100000 + new Random().nextInt(900000))));
-                String apptId = fields.getOrDefault("appointmentId", "TK-1001");
-                String docId = fields.getOrDefault("doctorId", "DOC10084");
-                String pId = fields.getOrDefault("patientId", fields.getOrDefault("pId", "PT100842"));
-                String pName = fields.getOrDefault("patientName", fields.getOrDefault("pName", fields.getOrDefault("patient", "")));
-                String pAge = fields.getOrDefault("patientAge", fields.getOrDefault("age", fields.getOrDefault("pAge", "")));
-                String pGender = fields.getOrDefault("patientGender", fields.getOrDefault("gender", fields.getOrDefault("pGender", "")));
-                String pBlood = fields.getOrDefault("bloodGroup", fields.getOrDefault("blood", fields.getOrDefault("pBlood", "")));
-                String docName = fields.getOrDefault("doctorName", fields.getOrDefault("docName", ""));
-                String docDept = fields.getOrDefault("doctorDept", fields.getOrDefault("docDept", ""));
-                String diag = fields.getOrDefault("diagnosis", "Clinical Consultation");
+                String apptId = fields.getOrDefault("appointmentId", "").trim();
+                String docId = fields.getOrDefault("doctorId", "").trim();
+                if (docId.isEmpty() && rxRole.equals("doctor") && rxSession != null) docId = rxSession.userId;
+                String pId = fields.getOrDefault("patientId", fields.getOrDefault("pId", "")).trim();
+                String pName = fields.getOrDefault("patientName", fields.getOrDefault("pName", fields.getOrDefault("patient", ""))).trim();
+                String pAge = fields.getOrDefault("patientAge", fields.getOrDefault("age", fields.getOrDefault("pAge", ""))).trim();
+                String pGender = fields.getOrDefault("patientGender", fields.getOrDefault("gender", fields.getOrDefault("pGender", ""))).trim();
+                String pBlood = fields.getOrDefault("bloodGroup", fields.getOrDefault("blood", fields.getOrDefault("pBlood", ""))).trim();
+                String docName = fields.getOrDefault("doctorName", fields.getOrDefault("docName", "")).trim();
+                String docDept = fields.getOrDefault("doctorDept", fields.getOrDefault("docDept", "")).trim();
+                String diag = fields.getOrDefault("diagnosis", "").trim();
                 String meds = fields.getOrDefault("medicines", fields.getOrDefault("meds", ""));
                 String notes = fields.getOrDefault("doctorNotes", fields.getOrDefault("remarks", fields.getOrDefault("advice", "")));
-                String followUp = fields.getOrDefault("followUp", "5 Days");
+                String followUp = fields.getOrDefault("followUp", "").trim();
+
+                // Complete missing identity fields from the database only
+                try (Connection idConn = DBConnection.getConnection()) {
+                    if (!apptId.isEmpty()) {
+                        try (PreparedStatement psA = idConn.prepareStatement("SELECT * FROM appointments WHERE appointment_id = ? LIMIT 1")) {
+                            psA.setString(1, apptId);
+                            try (ResultSet rsA = psA.executeQuery()) {
+                                if (rsA.next()) {
+                                    if (pId.isEmpty()) pId = rsA.getString("patient_id");
+                                    if (pName.isEmpty()) pName = rsA.getString("patient_name");
+                                    if (docId.isEmpty()) docId = rsA.getString("doctor_id");
+                                    if (docName.isEmpty()) docName = rsA.getString("doctor_name");
+                                    if (docDept.isEmpty()) docDept = rsA.getString("department");
+                                }
+                            }
+                        }
+                    }
+                    if (!pId.isEmpty()) {
+                        try (PreparedStatement psP = idConn.prepareStatement("SELECT * FROM patients WHERE patient_id = ? OR email = ? LIMIT 1")) {
+                            psP.setString(1, pId);
+                            psP.setString(2, pId);
+                            try (ResultSet rsP = psP.executeQuery()) {
+                                if (rsP.next()) {
+                                    if (pName.isEmpty()) pName = rsP.getString("name");
+                                    if (pAge.isEmpty()) pAge = String.valueOf(rsP.getInt("age"));
+                                    if (pGender.isEmpty()) pGender = rsP.getString("gender");
+                                    if (pBlood.isEmpty()) pBlood = rsP.getString("blood_group");
+                                }
+                            }
+                        }
+                    }
+                    if (!docId.isEmpty() && (docName.isEmpty() || docDept.isEmpty())) {
+                        try (PreparedStatement psD = idConn.prepareStatement("SELECT * FROM doctors WHERE doctor_id = ? OR LOWER(email) = LOWER(?) LIMIT 1")) {
+                            psD.setString(1, docId);
+                            psD.setString(2, docId);
+                            try (ResultSet rsD = psD.executeQuery()) {
+                                if (rsD.next()) {
+                                    if (docName.isEmpty()) docName = rsD.getString("name");
+                                    if (docDept.isEmpty()) docDept = rsD.getString("department");
+                                }
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {}
+                if (pId.isEmpty()) {
+                    send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"Patient is required to save a prescription.\"}");
+                    return;
+                }
 
                 String todayStr = new java.text.SimpleDateFormat("yyyy-MM-dd").format(new Date());
                 Prescription p = new Prescription(rxId, apptId, docId, pId, diag, meds, notes, followUp, todayStr,
@@ -1910,7 +2423,29 @@ public class Server {
                     }
                 }
 
-                // AUTOMATIC PHARMACY WORKFLOW TRIGGER (ONLY FOR INVENTORY MEDICINES)
+                // AUTOMATIC LAB WORKFLOW TRIGGER: every test named in the prescription goes to the lab queue
+                String labTestsRaw = fields.getOrDefault("labTests", fields.getOrDefault("lab_tests", "")).trim();
+                List<String> labTestNames = new ArrayList<>();
+                if (!labTestsRaw.isEmpty()) {
+                    String lt = labTestsRaw;
+                    if (lt.startsWith("[") && lt.endsWith("]")) lt = lt.substring(1, lt.length() - 1);
+                    for (String part : lt.split(",")) {
+                        String tName = part.replace("\\", "").replace("\"", "").trim();
+                        if (!tName.isEmpty()) labTestNames.add(tName);
+                    }
+                }
+                String labTime = new java.text.SimpleDateFormat("hh:mm a").format(new Date());
+                String labCreatedAt = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date());
+                List<String> createdLabBookingIds = new ArrayList<>();
+                for (String testName : labTestNames) {
+                    String labBookingId = "LAB-" + (100000 + new Random().nextInt(900000));
+                    LabBooking lb = new LabBooking(labBookingId, pId, pName, pAge, pGender, docId, docName,
+                            docDept.isEmpty() ? "General Medicine" : docDept, rxId, testName, todayStr, labTime,
+                            "Pending", "Paid", labCreatedAt);
+                    if (labBookingDAO.createBooking(lb)) createdLabBookingIds.add(labBookingId);
+                }
+
+                // AUTOMATIC PHARMACY WORKFLOW TRIGGER
                 String phaToken = "PHA-2026-" + String.format("%05d", (10000 + new Random().nextInt(89999)));
                 String orderId = "ORD-" + (100840 + new Random().nextInt(899159));
                 String orderDate = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").format(new Date());
@@ -1936,19 +2471,20 @@ public class Server {
                                 String source = itemMap.getOrDefault("source",
                                         itemMap.getOrDefault("medicineSource", "Inventory"));
                                 String str = itemMap.getOrDefault("strength", "Standard");
-                                int m = tryParseInt(itemMap.getOrDefault("morning", "1"), 1);
-                                int a = tryParseInt(itemMap.getOrDefault("afternoon", "0"), 0);
-                                int n = tryParseInt(itemMap.getOrDefault("night", "1"), 1);
-                                String timing = itemMap.getOrDefault("instructions",
-                                        itemMap.getOrDefault("dosage", "After Food"));
-                                String duration = itemMap.getOrDefault("duration", "5 Days");
+                                int m = tryParseInt(itemMap.getOrDefault("m", itemMap.getOrDefault("morning", "0")), 0);
+                                int a = tryParseInt(itemMap.getOrDefault("a", itemMap.getOrDefault("afternoon", "0")), 0);
+                                int n = tryParseInt(itemMap.getOrDefault("n", itemMap.getOrDefault("night", "0")), 0);
+                                String timing = itemMap.getOrDefault("timing", itemMap.getOrDefault("instructions",
+                                        itemMap.getOrDefault("dosage", "")));
+                                String duration = itemMap.getOrDefault("duration", itemMap.getOrDefault("days", ""));
+                                if (!duration.toLowerCase().contains("day") && !duration.isEmpty()) duration = duration + " Days";
                                 int days = tryParseInt(duration.replaceAll("[^0-9]", ""), 5);
                                 int qty = tryParseInt(
                                         itemMap.getOrDefault("quantity", itemMap.getOrDefault("qty", "0")), 0);
                                 if (qty <= 0)
                                     qty = (m + a + n) * days;
                                 if (qty <= 0)
-                                    qty = 10;
+                                    continue;
 
                                 // Ignore manual medicines from Pharmacy Orders
                                 if ("Manual".equalsIgnoreCase(source) || "Manual Entry".equalsIgnoreCase(source)
@@ -1957,18 +2493,17 @@ public class Server {
                                 }
 
                                 Medicine medModel = medicineDAO.getMedicineByName(name);
-                                double unitPrice = tryParseDouble(itemMap.getOrDefault("unitPrice", "0"),
-                                        medModel != null ? medModel.getUnitPrice() : 45.0);
-                                if (unitPrice <= 0) unitPrice = medModel != null ? medModel.getUnitPrice() : 45.0;
+                                double unitPrice = medModel != null ? medModel.getUnitPrice()
+                                        : tryParseDouble(itemMap.getOrDefault("unitPrice", "0"), 0);
                                 double subtotal = unitPrice * qty;
                                 totalSubtotal += subtotal;
 
                                 itemList.add(new PharmacyOrderItem(
                                         "ITM-" + orderId + "-" + idx++,
                                         orderId,
-                                        medModel != null ? medModel.getMedicineId() : "MED" + (100 + idx),
+                                        medModel != null ? medModel.getMedicineId() : "",
                                         name,
-                                        str,
+                                        medModel != null && medModel.getStrength() != null && !medModel.getStrength().isEmpty() ? medModel.getStrength() : str,
                                         timing,
                                         m, a, n,
                                         duration,
@@ -1999,11 +2534,10 @@ public class Server {
 
                             int qty = (m + a + n) * days;
                             if (qty <= 0)
-                                qty = 10;
+                                continue;
 
                             Medicine medModel = medicineDAO.getMedicineByName(name);
-                            double unitPrice = medModel != null ? medModel.getUnitPrice() : 45.0;
-                            if (unitPrice <= 0) unitPrice = 45.0;
+                            double unitPrice = medModel != null ? medModel.getUnitPrice() : 0.0;
                             double subtotal = unitPrice * qty;
                             totalSubtotal += subtotal;
 
@@ -2031,12 +2565,13 @@ public class Server {
                     pOrder.setTotalAmount(totalSubtotal + gst);
                     pharmacyOrderDAO.createOrder(pOrder, itemList);
                 } else {
-                    pharmacyOrderDAO.createOrder(pOrder, new ArrayList<>());
+                    phaToken = "";
+                    orderId = "";
                 }
 
                 send(exchange, 200, "application/json", String.format(
-                        "{\"success\":%b,\"prescriptionId\":\"%s\",\"rxId\":\"%s\",\"patientName\":\"%s\",\"pharmacyToken\":\"%s\",\"orderId\":\"%s\",\"totalAmount\":%.2f}",
-                        ok, escape(rxId), escape(rxId), escape(pName), escape(phaToken), escape(orderId), pOrder.getTotalAmount()));
+                        "{\"success\":%b,\"prescriptionId\":\"%s\",\"rxId\":\"%s\",\"patientName\":\"%s\",\"pharmacyToken\":\"%s\",\"orderId\":\"%s\",\"totalAmount\":%.2f,\"labBookingsCreated\":%d}",
+                        ok, escape(rxId), escape(rxId), escape(pName), escape(phaToken), escape(orderId), pOrder.getTotalAmount(), createdLabBookingIds.size()));
             }
         }
     }
@@ -2158,9 +2693,7 @@ public class Server {
                 }
             }
             List<PharmacyOrderItem> items = pharmacyOrderDAO.getOrderItems(orderId);
-            if (items.isEmpty() && (orderId == null || orderId.trim().isEmpty())) {
-                items = pharmacyOrderDAO.getOrderItems("ORD-7001");
-            }
+
 
             StringBuilder sb = new StringBuilder("[");
             for (int i = 0; i < items.size(); i++) {
@@ -2636,7 +3169,12 @@ public class Server {
                         : "";
 
                 List<com.hospital.model.LabBooking> list;
-                if (!patientId.isEmpty()) {
+                SessionInfo bookingSession = getSession(exchange);
+                if (bookingSession != null && "patient".equals(normalizeRoleName(bookingSession.role))) {
+                    // Patients can only read their own lab bookings. Ignore any patientId sent by the browser.
+                    String ownPatientId = bookingSession.userId == null ? "" : bookingSession.userId.trim();
+                    list = ownPatientId.isEmpty() ? new ArrayList<>() : labBookingDAO.getBookingsByPatient(ownPatientId);
+                } else if (!patientId.isEmpty()) {
                     list = labBookingDAO.getBookingsByPatient(patientId);
                 } else if (!doctorId.isEmpty()) {
                     list = labBookingDAO.getBookingsByDoctor(doctorId);
@@ -2651,6 +3189,10 @@ public class Server {
 
                 String bookingId = fields.getOrDefault("bookingId", "LAB-" + (100000 + new Random().nextInt(900000)));
                 String pId = fields.getOrDefault("patientId", "");
+                SessionInfo bookingCreateSession = getSession(exchange);
+                if (bookingCreateSession != null && "patient".equals(normalizeRoleName(bookingCreateSession.role))) {
+                    pId = bookingCreateSession.userId == null ? "" : bookingCreateSession.userId.trim();
+                }
                 String pName = fields.getOrDefault("patientName", "");
                 String pAge = fields.getOrDefault("patientAge", "");
                 String pGender = fields.getOrDefault("patientGender", "");
@@ -2722,6 +3264,10 @@ public class Server {
                 String payId = fields.getOrDefault("paymentId", "PAY-" + (100000 + new Random().nextInt(900000)));
                 String bookId = fields.getOrDefault("bookingId", "LAB-1001");
                 String pId = fields.getOrDefault("patientId", "PT100842");
+                SessionInfo paymentCreateSession = getSession(exchange);
+                if (paymentCreateSession != null && "patient".equals(normalizeRoleName(paymentCreateSession.role))) {
+                    pId = paymentCreateSession.userId == null ? "" : paymentCreateSession.userId.trim();
+                }
                 double amount = Double.parseDouble(fields.getOrDefault("amount", "1500"));
                 String method = fields.getOrDefault("paymentMethod", "UPI");
                 String txnId = fields.getOrDefault("transactionId", "TXN" + System.currentTimeMillis());
@@ -2735,7 +3281,14 @@ public class Server {
             } else if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
                 String query = exchange.getRequestURI().getQuery();
                 String patientId = query != null && query.contains("patientId=") ? query.split("patientId=")[1].split("&")[0] : "";
-                List<com.hospital.model.LabPayment> list = patientId.isEmpty() ? labPaymentDAO.getPaymentsByPatient("PT100842") : labPaymentDAO.getPaymentsByPatient(patientId);
+                SessionInfo paymentSession = getSession(exchange);
+                List<com.hospital.model.LabPayment> list;
+                if (paymentSession != null && "patient".equals(normalizeRoleName(paymentSession.role))) {
+                    String ownPatientId = paymentSession.userId == null ? "" : paymentSession.userId.trim();
+                    list = ownPatientId.isEmpty() ? new ArrayList<>() : labPaymentDAO.getPaymentsByPatient(ownPatientId);
+                } else {
+                    list = patientId.isEmpty() ? labPaymentDAO.getPaymentsByPatient("PT100842") : labPaymentDAO.getPaymentsByPatient(patientId);
+                }
                 StringBuilder sb = new StringBuilder("[");
                 for (int i = 0; i < list.size(); i++) {
                     com.hospital.model.LabPayment p = list.get(i);
@@ -2808,6 +3361,15 @@ public class Server {
                 String searchQuery = query != null && query.contains("search=")
                         ? query.split("search=")[1].split("&")[0]
                         : "";
+
+                SessionInfo reportSession = getSession(exchange);
+                if (reportSession != null && "patient".equals(normalizeRoleName(reportSession.role))) {
+                    // Patients can only read their own lab reports. Ignore search, doctor and scope filters.
+                    patientId = reportSession.userId == null ? "" : reportSession.userId.trim();
+                    doctorId = "";
+                    scope = "";
+                    searchQuery = "";
+                }
 
                 List<com.hospital.model.LabReport> list;
                 if (!searchQuery.isEmpty()) {
@@ -2996,19 +3558,89 @@ public class Server {
         }
     }
 
+    // One-time password recovery codes (valid for 10 minutes, single use)
+    private static final class ResetOtpEntry {
+        final String otp;
+        final long expiresAt;
+        ResetOtpEntry(String otp, long expiresAt) { this.otp = otp; this.expiresAt = expiresAt; }
+    }
+    private static final Map<String, ResetOtpEntry> PASSWORD_RESET_OTPS = new ConcurrentHashMap<>();
+    private static final long RESET_OTP_TTL_MS = 10L * 60L * 1000L;
+
     static class ForgotPasswordHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            int otpInt = 100000 + new Random().nextInt(900000);
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
+                return;
+            }
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            Map<String, String> fields = parseJsonFlat(body);
+            String email = fields.getOrDefault("email", "").trim().toLowerCase();
+            if (email.isEmpty() || !email.contains("@")) {
+                send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"Please enter a valid registered email address.\"}");
+                return;
+            }
+            String otp = String.valueOf(100000 + new Random().nextInt(900000));
+            PASSWORD_RESET_OTPS.put(email, new ResetOtpEntry(otp, System.currentTimeMillis() + RESET_OTP_TTL_MS));
             send(exchange, 200, "application/json",
-                    String.format("{\"success\":true,\"otp\":\"%d\",\"message\":\"OTP sent\"}", otpInt));
+                    String.format("{\"success\":true,\"otp\":\"%s\",\"message\":\"Recovery OTP generated. It is valid for 10 minutes.\"}", otp));
         }
     }
 
     static class ResetPasswordHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            send(exchange, 200, "application/json", "{\"success\":true,\"message\":\"Password reset successfully\"}");
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
+                return;
+            }
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            Map<String, String> fields = parseJsonFlat(body);
+            String email = fields.getOrDefault("email", "").trim().toLowerCase();
+            String otp = fields.getOrDefault("otp", "").trim();
+            String password = fields.getOrDefault("password", "");
+            String confirmPassword = fields.getOrDefault("confirmPassword", fields.getOrDefault("confirm_password", "")).trim();
+
+            if (email.isEmpty() || otp.isEmpty()) {
+                send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"Email and OTP code are required.\"}");
+                return;
+            }
+            if (password.length() < 6) {
+                send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"Password must be at least 6 characters long.\"}");
+                return;
+            }
+            if (!confirmPassword.isEmpty() && !confirmPassword.equals(password)) {
+                send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"Passwords do not match. Please check and re-enter.\"}");
+                return;
+            }
+            ResetOtpEntry entry = PASSWORD_RESET_OTPS.get(email);
+            if (entry == null || entry.expiresAt < System.currentTimeMillis() || !entry.otp.equals(otp)) {
+                send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"Invalid or expired OTP code. Please request a new code.\"}");
+                return;
+            }
+
+            String newHash = PasswordUtil.hash(password);
+            int updated = 0;
+            String[] tables = {"users", "doctors", "nurses", "pharmacy_staff", "lab_technicians", "staff"};
+            try (Connection conn = DBConnection.getConnection()) {
+                for (String table : tables) {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "UPDATE " + table + " SET password = ? WHERE LOWER(email) = LOWER(?)")) {
+                        ps.setString(1, newHash);
+                        ps.setString(2, email);
+                        updated += ps.executeUpdate();
+                    } catch (SQLException ignored) {}
+                }
+            } catch (SQLException e) {
+                System.err.println("Password reset DB error: " + e.getMessage());
+            }
+            if (updated == 0) {
+                send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"No account was found for this email address.\"}");
+                return;
+            }
+            PASSWORD_RESET_OTPS.remove(email);
+            send(exchange, 200, "application/json", "{\"success\":true,\"message\":\"Password reset successfully. You can now log in with your new password.\"}");
         }
     }
 
@@ -3759,6 +4391,22 @@ public class Server {
     }
 
     // POST /api/logout
+    // GET /api/auth/session -> returns the signed-in session (401 when not signed in)
+    static class SessionInfoHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            SessionInfo s = getSession(exchange);
+            if (s == null) {
+                send(exchange, 401, "application/json", "{\"success\":false,\"authRequired\":true,\"message\":\"Please sign in to continue.\"}");
+                return;
+            }
+            String json = String.format(
+                    "{\"success\":true,\"role\":\"%s\",\"name\":\"%s\",\"email\":\"%s\",\"userId\":\"%s\"}",
+                    escape(s.role), escape(s.name), escape(s.email), escape(s.userId));
+            send(exchange, 200, "application/json", json);
+        }
+    }
+
     static class LogoutHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
@@ -3773,6 +4421,7 @@ public class Server {
                 if ("doctor".equalsIgnoreCase(role)) {
                     doctorDAO.updateLastLogout(email.isEmpty() ? userId : email);
                 }
+                removeSession(exchange);
                 activityLogDAO.logActivity(userId, userName, role, "AUTH", "User Logged Out", "Success", "127.0.0.1");
                 send(exchange, 200, "application/json", "{\"success\":true,\"message\":\"Logged out successfully\"}");
             } else {
@@ -4268,8 +4917,8 @@ public class Server {
             StringBuilder sb = new StringBuilder("[");
             for (int i = 0; i < list.size(); i++) {
                 NurseAssignment a = list.get(i);
-                sb.append(String.format("{\"assignmentId\":\"%s\",\"nurseId\":\"%s\",\"nurseName\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"doctorName\":\"%s\",\"ward\":\"%s\",\"roomNumber\":\"%s\",\"bedNumber\":\"%s\",\"admissionDate\":\"%s\",\"status\":\"%s\"}",
-                        escape(a.getAssignmentId()), escape(a.getNurseId()), escape(a.getNurseName()), escape(a.getPatientId()), escape(a.getPatientName()),
+                sb.append(String.format("{\"assignmentId\":\"%s\",\"appointmentId\":\"%s\",\"nurseId\":\"%s\",\"nurseName\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"doctorName\":\"%s\",\"ward\":\"%s\",\"roomNumber\":\"%s\",\"bedNumber\":\"%s\",\"admissionDate\":\"%s\",\"status\":\"%s\"}",
+                        escape(a.getAssignmentId()), escape(a.getAppointmentId()), escape(a.getNurseId()), escape(a.getNurseName()), escape(a.getPatientId()), escape(a.getPatientName()),
                         escape(a.getDoctorName()), escape(a.getWard()), escape(a.getRoomNumber()), escape(a.getBedNumber()), escape(a.getAdmissionDate()), escape(a.getStatus())));
                 if (i < list.size() - 1) sb.append(",");
             }
@@ -4297,11 +4946,15 @@ public class Server {
                     return;
                 }
 
+                SessionInfo session = getSession(exchange);
+                String sessionNurseId = session != null ? session.userId : "";
+                String sessionNurseName = session != null ? session.name : "";
+
                 PatientVital v = new PatientVital(
                         f.get("vitalId"),
                         pId,
-                        f.getOrDefault("nurseId", "NUR10084"),
-                        f.getOrDefault("nurseName", "Nurse Priya Sharma"),
+                        f.getOrDefault("nurseId", sessionNurseId),
+                        f.getOrDefault("nurseName", sessionNurseName),
                         temp,
                         bp,
                         f.getOrDefault("pulseRate", "").trim(),
@@ -4314,13 +4967,13 @@ public class Server {
                         f.get("recordedTime")
                 );
                 v.setAppointmentId(apptId);
-                v.setNurseNotes(f.getOrDefault("nurseNotes", "Routine vital check by nurse"));
+                v.setNurseNotes(f.getOrDefault("nurseNotes", ""));
                 boolean ok = nurseDAO.recordVitals(v);
                 send(exchange, 200, "application/json", String.format("{\"success\":%b,\"message\":\"%s\"}", ok, ok ? "Vitals recorded successfully!" : "Failed to record vitals."));
             } else {
                 Map<String, String> q = parseQueryParams(exchange.getRequestURI());
-                String patientId = q.getOrDefault("patientId", q.getOrDefault("patient_id", "PT100842"));
-                List<PatientVital> list = nurseDAO.getVitalsForPatient(patientId);
+                String patientId = q.getOrDefault("patientId", q.getOrDefault("patient_id", "")).trim();
+                List<PatientVital> list = patientId.isEmpty() ? new ArrayList<>() : nurseDAO.getVitalsForPatient(patientId);
                 StringBuilder sb = new StringBuilder("[");
                 for (int i = 0; i < list.size(); i++) {
                     PatientVital v = list.get(i);
@@ -4359,7 +5012,7 @@ public class Server {
                     escape(v.getAppointmentId() != null ? v.getAppointmentId() : ""),
                     escape(v.getPatientId() != null ? v.getPatientId() : ""),
                     escape(v.getNurseId() != null ? v.getNurseId() : ""),
-                    escape(v.getNurseName() != null ? v.getNurseName() : "Nurse Priya Sharma"),
+                    escape(v.getNurseName() != null ? v.getNurseName() : ""),
                     escape(v.getBloodPressure() != null ? v.getBloodPressure() : ""),
                     escape(v.getTemperature() != null ? v.getTemperature() : ""),
                     escape(v.getWeight() != null ? v.getWeight() : ""),
@@ -4367,8 +5020,8 @@ public class Server {
                     escape(v.getPulseRate() != null ? v.getPulseRate() : ""),
                     escape(v.getOxygenSaturation() != null ? v.getOxygenSaturation() : ""),
                     escape(v.getBloodSugar() != null ? v.getBloodSugar() : ""),
-                    escape("Stable"),
-                    escape(v.getNurseNotes() != null ? v.getNurseNotes() : "Routine vital check by nurse"),
+                    escape(v.getSymptoms() != null ? v.getSymptoms() : ""),
+                    escape(v.getNurseNotes() != null ? v.getNurseNotes() : ""),
                     escape(v.getRecordedDate() != null ? v.getRecordedDate() : ""),
                     escape(v.getRecordedTime() != null ? v.getRecordedTime() : "")
                 );
@@ -4692,7 +5345,7 @@ public class Server {
                 Nurse n = nurseDAO.getNurseByEmail(email);
                 if (n == null) n = nurseDAO.getNurseById("NUR10084");
                 if (n == null) {
-                    n = new Nurse("NUR10084", "NUR10084", "Nurse Priya Sharma", "Female", "1995-06-15", "+91 98765 43217", "nurse@niramaya.health", "ICU & Emergency Ward", "B.Sc Nursing", 5, "Morning", "2023-04-10", "124 Healthcare Enclave, City", "demo1234");
+                    n = new Nurse("NUR10084", "NUR10084", "Nurse Priya Sharma", "Female", "1995-06-15", "+91 98765 43217", "nurse@niramaya.health", "ICU & Emergency Ward", "B.Sc Nursing", 5, "Morning", "2023-04-10", "124 Healthcare Enclave, City", PasswordUtil.hash("demo1234"));
                 }
                 String json = String.format("{\"nurseId\":\"%s\",\"employeeCode\":\"%s\",\"name\":\"%s\",\"gender\":\"%s\",\"email\":\"%s\",\"phone\":\"%s\",\"department\":\"%s\",\"qualification\":\"%s\",\"experienceYears\":%d,\"shift\":\"%s\",\"joiningDate\":\"%s\",\"address\":\"%s\",\"status\":\"%s\"}",
                         escape(n.getNurseId()), escape(n.getEmployeeCode()), escape(n.getName()), escape(n.getGender()), escape(n.getEmail()), escape(n.getPhone()), escape(n.getDepartment()), escape(n.getQualification()), n.getExperienceYears(), escape(n.getShift()), escape(n.getJoiningDate()), escape(n.getAddress()), escape(n.getStatus()));
@@ -4815,15 +5468,23 @@ public class Server {
         for (int i = 0; i < list.size(); i++) {
             Appointment a = list.get(i);
             String pName = a.getPatientName() != null ? a.getPatientName().trim() : "";
-            if (pName.isEmpty() && a.getPatientId() != null && !a.getPatientId().isEmpty()) {
+            String pAge = "";
+            String pGender = "";
+            if (a.getPatientId() != null && !a.getPatientId().isEmpty()) {
                 try {
                     com.hospital.model.Patient pt = patientDAO.getPatientById(a.getPatientId());
-                    if (pt != null && pt.getName() != null && !pt.getName().isEmpty()) {
-                        pName = pt.getName();
+                    if (pt != null) {
+                        if (pName.isEmpty() && pt.getName() != null && !pt.getName().isEmpty()) {
+                            pName = pt.getName();
+                        }
+                        if (pt.getAge() > 0) pAge = pt.getAge() + " Yrs";
+                        if (pt.getGender() != null && !pt.getGender().trim().isEmpty()) pGender = pt.getGender().trim();
                     }
                 } catch(Exception ignored){}
             }
             if (pName.isEmpty()) pName = "Patient";
+            String pAgeGender = !pAge.isEmpty() && !pGender.isEmpty() ? (pAge + " / " + pGender)
+                    : (!pAge.isEmpty() ? pAge : pGender);
 
             String dName = a.getDoctorName() != null ? a.getDoctorName().trim() : "";
             if (dName.isEmpty() && a.getDoctorId() != null && !a.getDoctorId().isEmpty()) {
@@ -4838,8 +5499,10 @@ public class Server {
 
             String apptType = a.getAppointmentType() != null && !a.getAppointmentType().isEmpty() ? a.getAppointmentType() : "Online Booking";
             sb.append(String.format(
-                "{\"appointmentId\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"doctorId\":\"%s\",\"doctorName\":\"%s\",\"department\":\"%s\",\"date\":\"%s\",\"time\":\"%s\",\"status\":\"%s\",\"paymentStatus\":\"%s\",\"appointmentType\":\"%s\"}",
-                escape(a.getAppointmentId()), escape(a.getPatientId()), escape(pName), escape(a.getDoctorId()), escape(dName),
+                "{\"appointmentId\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"age\":\"%s\",\"gender\":\"%s\",\"ageGender\":\"%s\",\"patientAge\":\"%s\",\"patientGender\":\"%s\",\"doctorId\":\"%s\",\"doctorName\":\"%s\",\"department\":\"%s\",\"date\":\"%s\",\"time\":\"%s\",\"status\":\"%s\",\"paymentStatus\":\"%s\",\"appointmentType\":\"%s\"}",
+                escape(a.getAppointmentId()), escape(a.getPatientId()), escape(pName),
+                escape(pAge), escape(pGender), escape(pAgeGender), escape(pAge), escape(pGender),
+                escape(a.getDoctorId()), escape(dName),
                 escape(a.getDepartment()), escape(a.getAppointmentDate()), escape(a.getAppointmentTime()),
                 escape(a.getStatus()), escape(a.getPaymentStatus()), escape(apptType)
             ));
@@ -4854,8 +5517,8 @@ public class Server {
         for (int i = 0; i < list.size(); i++) {
             NurseAssignment a = list.get(i);
             sb.append(String.format(
-                "{\"assignmentId\":\"%s\",\"nurseId\":\"%s\",\"nurseName\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"doctorName\":\"%s\",\"ward\":\"%s\",\"roomNumber\":\"%s\",\"bedNumber\":\"%s\",\"admissionDate\":\"%s\",\"status\":\"%s\",\"createdAt\":\"%s\"}",
-                escape(a.getAssignmentId()), escape(a.getNurseId()), escape(a.getNurseName()), escape(a.getPatientId()),
+                "{\"assignmentId\":\"%s\",\"appointmentId\":\"%s\",\"nurseId\":\"%s\",\"nurseName\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"doctorName\":\"%s\",\"ward\":\"%s\",\"roomNumber\":\"%s\",\"bedNumber\":\"%s\",\"admissionDate\":\"%s\",\"status\":\"%s\",\"createdAt\":\"%s\"}",
+                escape(a.getAssignmentId()), escape(a.getAppointmentId()), escape(a.getNurseId()), escape(a.getNurseName()), escape(a.getPatientId()),
                 escape(a.getPatientName()), escape(a.getDoctorName()), escape(a.getWard()), escape(a.getRoomNumber()),
                 escape(a.getBedNumber()), escape(a.getAdmissionDate()), escape(a.getStatus()), escape(a.getCreatedAt())
             ));
@@ -5088,7 +5751,15 @@ public class Server {
                 send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
                 return;
             }
-            List<LabBooking> list = labBookingDAO.getCompletedReports();
+            SessionInfo completedSession = getSession(exchange);
+            List<LabBooking> list;
+            if (completedSession != null && "patient".equals(normalizeRoleName(completedSession.role))) {
+                // Patients can only read their own completed lab reports.
+                String ownPatientId = completedSession.userId == null ? "" : completedSession.userId.trim();
+                list = ownPatientId.isEmpty() ? new ArrayList<>() : labBookingDAO.getCompletedReportsByPatient(ownPatientId);
+            } else {
+                list = labBookingDAO.getCompletedReports();
+            }
             send(exchange, 200, "application/json", formatLabBookingsJsonList(list));
         }
     }

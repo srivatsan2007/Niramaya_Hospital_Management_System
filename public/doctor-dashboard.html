@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Doctor Console — Niramaya Hospitals</title>
+  <script src="/assets/js/auth-guard.js"></script>
 
   <!-- Google Fonts: Sora & Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1216,7 +1217,7 @@
             }
 
             list.forEach(r => {
-              const pId = r.patientId || 'PT100842';
+              const pId = r.patientId || '';
               const rId = r.reportId || 'REP-100842';
               const pdfUrl = `/Reports/${r.reportFile || ('LabReport_' + pId + '_' + rId + '.pdf')}`;
 
@@ -1962,6 +1963,9 @@
             appointmentId: r.appointmentId,
             patientId: r.patientId,
             patientName: r.patientName,
+            age: r.age,
+            gender: r.gender,
+            ageGender: r.ageGender,
             doctorId: r.doctorId,
             doctorName: r.doctorName,
             slotTime: r.time,
@@ -1977,7 +1981,31 @@
       renderApptsTable();
     }
 
-    function getDocAppts() {
+    function isTodayApptDate(raw) {
+      if (!raw) return false;
+      const t = String(raw).trim();
+      if (!t) return false;
+      const lower = t.toLowerCase();
+      if (lower === 'today') return true;
+      const now = new Date();
+      const clean = t.replace(/\s*\([^)]*\)\s*$/, '').replace(/,/g, '').replace(/Sept/i, 'Sep').trim();
+      const months = { jan:0, feb:1, mar:2, apr:3, may:4, jun:5, jul:6, aug:7, sep:8, oct:9, nov:10, dec:11 };
+      let m = clean.match(/^(\d{1,2})\s+([A-Za-z]{3,})\s+(\d{4})$/);
+      if (m && months[m[2].substring(0,3).toLowerCase()] !== undefined) {
+        const d = new Date(Number(m[3]), months[m[2].substring(0,3).toLowerCase()], Number(m[1]));
+        return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+      }
+      m = clean.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      if (m) return Number(m[1]) === now.getFullYear() && Number(m[2]) === now.getMonth() + 1 && Number(m[3]) === now.getDate();
+      m = clean.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/);
+      if (m) {
+        const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+        return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+      }
+      return false;
+    }
+
+    function getAllDocAppts() {
       let allAppts = [...serverApptsCache];
       const seenIds = new Set(allAppts.map(x => String(x.token).replace('#','')));
       try {
@@ -2012,14 +2040,19 @@
         return {
           ...a,
           token: a.token || a.id || a.appointmentId || '#APT-' + Math.floor(1000 + Math.random()*9000),
-          patientId: a.patientId || 'PT' + Math.floor(100000 + Math.random()*900000),
+          patientId: a.patientId || '',
           patientName: a.patientName || a.patient || 'Patient',
-          ageGender: a.ageGender || `${a.age || '28'} Yrs / ${a.gender || 'Male'}`,
+          ageGender: a.ageGender || [a.age, a.gender].filter(Boolean).join(' / ') || 'Age not recorded',
           slotTime: a.slotTime || a.time || a.appointmentTime || '10:40 AM',
           bookingDate: a.bookingDate || a.date || a.appointmentDate || 'Today',
           status: a.status || 'PENDING'
         };
-      }).filter(a => a._server || isAppointmentForCurrentDoctor(a));
+      }).filter(a => a && (a._server || isAppointmentForCurrentDoctor(a)));
+    }
+
+    // Today's lists only show today's visits. Earlier days move to Completed History.
+    function getDocAppts() {
+      return getAllDocAppts().filter(a => isTodayApptDate(a.bookingDate));
     }
 
     async function loadDashboardData() {
@@ -2048,7 +2081,7 @@
         token: a.appointmentId || a.token || '#APT-' + Math.floor(1000 + Math.random()*9000),
         patientId: a.patientId,
         patientName: a.patientName || a.patient || 'Patient',
-        ageGender: a.ageGender || `${a.age || '28'} Yrs / ${a.gender || 'Male'}`,
+        ageGender: a.ageGender || [a.age, a.gender].filter(Boolean).join(' / ') || 'Age not recorded',
         slotTime: a.appointmentTime || a.time || '10:00 AM',
         bookingDate: a.appointmentDate || a.date || 'Today',
         status: (a.status || 'Confirmed').toUpperCase(),
@@ -2389,31 +2422,32 @@
       tbody.innerHTML = completedList.map(item => `
         <tr>
           <td><b>${item.rxId || item.appointmentId || '#RX-101'}</b></td>
-          <td>${item.patientId || item.pId || 'PT100842'}</td>
+          <td>${item.patientId || item.pId || '-'}</td>
           <td><b>${item.patientName || item.pName || 'Patient'}</b></td>
-          <td>${item.diagnosis || 'Routine Follow-up & Vital Check'}</td>
+          <td>${item.diagnosis || item.department || 'Consultation Visit'}</td>
           <td>${item.date || item.appointmentDate || 'Past'}</td>
-          <td><span class="badge-status badge-completed">COMPLETED ✓</span></td>
+          <td><span class="badge-status badge-completed">${(item.status || 'COMPLETED').toUpperCase() === 'COMPLETED' ? 'COMPLETED ✓' : (item.status || 'COMPLETED')}</span></td>
         </tr>
       `).join('');
     }
 
     function renderPatientsTable() {
-      const appts = getDocAppts();
+      const appts = getAllDocAppts();
       const query = document.getElementById('filterPatientQuery').value.toLowerCase();
 
       let patientMap = new Map();
       appts.forEach(a => {
-        const pId = a.patientId || 'PT100842';
-        if (!patientMap.has(pId)) {
+        const pId = a.patientId || '';
+        if (pId && !patientMap.has(pId)) {
+          const ag = (a.ageGender && a.ageGender !== 'Age not recorded') ? a.ageGender : ((a.age || '-') + ' / ' + (a.gender || '-'));
           patientMap.set(pId, {
             id: pId,
             name: a.patientName || a.name || 'Patient',
-            ageGender: (a.age || '28 Yrs') + ' / ' + (a.gender || 'Female'),
-            blood: a.blood || 'O+',
-            phone: a.phone || '+91 98765 43210',
+            ageGender: ag,
+            blood: a.blood || 'Not recorded',
+            phone: a.phone || 'Not recorded',
             lastVisit: a.bookingDate || 'Today',
-            diagnosis: a.diagnosis || 'Routine Checkup'
+            diagnosis: a.diagnosis || ''
           });
         }
       });
@@ -2526,19 +2560,36 @@
       }
     }
 
-    function startPrescriptionForAppt(pId, pName, pAgeGender, apptToken) {
+    async function loadPatientDetailsFromServer(pId) {
+      try {
+        const res = await fetch('/api/patients');
+        if (!res.ok) return null;
+        const pts = await res.json();
+        return pts.find(p => p.patientId === pId || p.id === pId) || null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    async function startPrescriptionForAppt(pId, pName, pAgeGender, apptToken) {
       switchNav('dashPrescribe');
       const tokenInput = document.getElementById('pFormApptToken');
       if (tokenInput) tokenInput.value = apptToken || '';
       document.getElementById('pFormId').value = pId;
-      document.getElementById('pFormName').value = pName;
-      document.getElementById('pFormAgeGender').value = pAgeGender;
-      document.getElementById('pFormBlood').value = 'O+';
-      
+      document.getElementById('pFormName').value = pName || '';
+      document.getElementById('pFormAgeGender').value = pAgeGender || '';
+      document.getElementById('pFormBlood').value = '';
+
       const tbody = document.getElementById('tbodyPrescMeds');
       tbody.innerHTML = '';
-      addMedicineRow('Paracetamol 650mg', 1, 0, 1, 'After Food', 5);
-      addMedicineRow('Amoxicillin 500mg', 1, 0, 1, 'After Food', 5);
+      addMedicineRow('', 0, 0, 0, 'After Food', 0);
+
+      const patient = await loadPatientDetailsFromServer(pId);
+      if (patient) {
+        document.getElementById('pFormName').value = patient.name || pName || '';
+        document.getElementById('pFormAgeGender').value = `${patient.age || ''} Yrs / ${patient.gender || ''}`;
+        document.getElementById('pFormBlood').value = patient.bloodGroup || '';
+      }
 
       loadPatientVitalsForDoctor(pId, apptToken);
     }
@@ -2552,52 +2603,52 @@
       document.getElementById('pFormId').value = searchId;
 
       let pName = '';
-      let pAgeGender = '28 Yrs / Male';
+      let pAgeGender = '';
+      let pBlood = '';
 
       try {
-        const allAppts = JSON.parse(localStorage.getItem('niramaya_all_appointments') || '[]');
-        const matched = allAppts.find(a => (a.patientId && a.patientId.toUpperCase() === searchId) || (a.token && a.token.toUpperCase() === searchId));
-        if (matched) {
-          pName = matched.patient || matched.patientName || '';
-          pAgeGender = matched.ageGender || `${matched.age || '28'} Yrs / ${matched.gender || 'Male'}`;
+        const res = await fetch('/api/patients');
+        if (res.ok) {
+          const pts = await res.json();
+          const found = pts.find(p => p.patientId === searchId || p.id === searchId);
+          if (found) {
+            pName = found.name || '';
+            pAgeGender = `${found.age || ''} Yrs / ${found.gender || ''}`;
+            pBlood = found.bloodGroup || '';
+          }
         }
       } catch(e){}
 
       if (!pName) {
-        try {
-          const res = await fetch('/api/patients');
-          if (res.ok) {
-            const pts = await res.json();
-            const found = pts.find(p => p.patientId === searchId || p.id === searchId);
-            if (found) {
-              pName = found.name;
-              pAgeGender = `${found.age || '28'} Yrs / ${found.gender || 'Male'}`;
-            }
-          }
-        } catch(e){}
+        showToast('⚠️ No patient found with ID ' + searchId);
+        return;
       }
-
-      document.getElementById('pFormName').value = pName || ('Patient ' + searchId);
+      document.getElementById('pFormName').value = pName;
       document.getElementById('pFormAgeGender').value = pAgeGender;
-      document.getElementById('pFormBlood').value = 'O+';
+      document.getElementById('pFormBlood').value = pBlood;
       loadPatientVitalsForDoctor(searchId);
-      showToast(`✅ Patient ${pName || searchId} loaded successfully!`);
+      showToast(`✅ Patient ${pName} loaded successfully!`);
     }
 
-    function handleSavePrescription(e) {
+    async function handleSavePrescription(e) {
       e.preventDefault();
       const apptToken = (document.getElementById('pFormApptToken')?.value || '').trim();
-      const pId = document.getElementById('pFormId').value;
+      const pId = document.getElementById('pFormId').value.trim();
       const pName = document.getElementById('pFormName').value.trim();
       const diagnosis = document.getElementById('pFormDiagnosis').value.trim();
-      const ageGender = (document.getElementById('pFormAgeGender').value || '28 Yrs / Female').trim();
-      const pBlood = (document.getElementById('pFormBlood')?.value || 'O+').trim();
+      const ageGender = (document.getElementById('pFormAgeGender').value || '').trim();
+      const pBlood = (document.getElementById('pFormBlood')?.value || '').trim();
       const remarks = (document.getElementById('pFormRemarks')?.value || '').trim();
-      const followUp = (document.getElementById('pFormFollowDate')?.value || '5 Days').trim();
+      const followUp = (document.getElementById('pFormFollowDate')?.value || '').trim();
+
+      if (!pId || !pName) {
+        showToast('⚠️ Select a patient appointment before saving the prescription.');
+        return;
+      }
 
       const partsAG = ageGender.split('/');
-      const pAge = (partsAG[0] || '28 Yrs').trim();
-      const pGender = (partsAG[1] || 'Female').trim();
+      const pAge = (partsAG[0] || '').trim();
+      const pGender = (partsAG[1] || '').trim();
 
       // Extract meds
       let meds = [];
@@ -2625,8 +2676,8 @@
       const rxObj = {
         rxId,
         prescriptionId: rxId,
-        appointmentId: apptToken || 'TK-1001',
-        token: apptToken || 'TK-1001',
+        appointmentId: apptToken || '',
+        token: apptToken || '',
         pId,
         patientId: pId,
         pName,
@@ -2687,122 +2738,41 @@
         localStorage.setItem('niramaya_all_prescriptions', JSON.stringify(allRx));
       } catch(e){}
 
-      // 4. Intimate LAB TECHNICIAN QUEUE if lab tests were recommended
-      if (labTests.length > 0) {
-        let labBookings = [];
-        try { labBookings = JSON.parse(localStorage.getItem('niramaya_lab_bookings') || '[]'); } catch(e){}
-        
-        labTests.forEach(testName => {
-          const bookingId = 'LAB-' + Math.floor(100000 + Math.random()*900000);
-          const labBookingObj = {
-            bookingId: bookingId,
-            patientId: pId || 'PT100842',
-            patientName: pName || (sessionStorage.getItem('niramaya_name') || 'Patient'),
-            patientAge: pAge,
-            patientGender: pGender,
+      // 4. The server routes the prescribed lab tests to the lab queue and the
+      //    prescribed medicines to the pharmacy queue inside POST /api/prescriptions.
+      try {
+        await fetch('/api/prescriptions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prescriptionId: rxId,
+            rxId: rxId,
+            appointmentId: apptToken,
             doctorId: docProfile.doctorId || currentUserEmail,
             doctorName: docProfile.name,
-            department: docProfile.dept || 'General Medicine',
-            testName: testName,
-            bookingDate: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-            paymentStatus: 'Paid',
-            status: 'Pending'
-          };
-          labBookings.unshift(labBookingObj);
-
-          fetch('/api/lab/bookings', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(labBookingObj)
-          }).catch(e => {});
+            doctorDept: docProfile.dept,
+            patientId: pId,
+            patientName: pName,
+            pName: pName,
+            patientAge: pAge,
+            age: pAge,
+            patientGender: pGender,
+            gender: pGender,
+            ageGender: ageGender,
+            bloodGroup: pBlood,
+            diagnosis: diagnosis,
+            medicines: JSON.stringify(meds),
+            labTests: JSON.stringify(labTests),
+            doctorNotes: remarks,
+            advice: remarks,
+            remarks: remarks,
+            followUp: followUp
+          })
         });
-
-        localStorage.setItem('niramaya_lab_bookings', JSON.stringify(labBookings));
+      } catch (err) {
+        showToast('❌ Could not save the prescription on the server. Please try again.');
+        return;
       }
-
-      // 5. Intimate PHARMACY QUEUE if medicines were prescribed & Save to Backend DB
-      if (meds.length > 0) {
-        let pharmacyOrders = [];
-        try { pharmacyOrders = JSON.parse(localStorage.getItem('niramaya_pharmacy_orders') || '[]'); } catch(e){}
-
-        const phaToken = 'PHA-2026-' + Math.floor(10000 + Math.random()*90000);
-        const orderId = 'ORD-' + Math.floor(100000 + Math.random()*900000);
-        const orderDate = new Date().toISOString().replace('T', ' ').substring(0, 16);
-
-        let totalSub = 0;
-        let items = meds.map((m, idx) => {
-          const qty = ((parseInt(m.m)||0) + (parseInt(m.a)||0) + (parseInt(m.n)||0)) * (parseInt(m.days)||5);
-          const unitPrice = 45.0;
-          const subtotal = qty * unitPrice;
-          totalSub += subtotal;
-          return {
-            itemId: 'ITM-' + orderId + '-' + (idx + 1),
-            orderId: orderId,
-            medicineName: m.name,
-            strength: 'Standard',
-            dosage: m.timing,
-            morning: parseInt(m.m)||0,
-            afternoon: parseInt(m.a)||0,
-            night: parseInt(m.n)||0,
-            duration: m.days + ' Days',
-            quantity: qty,
-            unitPrice: unitPrice,
-            subtotal: subtotal
-          };
-        });
-
-        const totalAmount = parseFloat((totalSub * 1.05).toFixed(2));
-
-        const pharmOrderObj = {
-          orderId: orderId,
-          pharmacyToken: phaToken,
-          patientId: pId || 'PT100842',
-          patientName: pName || (sessionStorage.getItem('niramaya_name') || 'Patient'),
-          doctorId: docProfile.doctorId || currentUserEmail,
-          doctorName: docProfile.name,
-          prescriptionId: rxId,
-          appointmentId: apptToken || 'TK-1001',
-          totalAmount: totalAmount,
-          paymentStatus: 'Unpaid',
-          orderStatus: 'Prescription Received',
-          paymentMethod: '',
-          transactionId: '',
-          orderDate: orderDate,
-          items: items
-        };
-
-        pharmacyOrders.unshift(pharmOrderObj);
-        localStorage.setItem('niramaya_pharmacy_orders', JSON.stringify(pharmacyOrders));
-      }
-
-      // Sync Prescription to Server DB
-      fetch('/api/prescriptions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prescriptionId: rxId,
-          rxId: rxId,
-          appointmentId: apptToken || 'TK-1001',
-          doctorId: docProfile.doctorId || currentUserEmail,
-          doctorName: docProfile.name,
-          doctorDept: docProfile.dept,
-          patientId: pId || 'PT100842',
-          patientName: pName,
-          pName: pName,
-          patientAge: pAge,
-          age: pAge,
-          patientGender: pGender,
-          gender: pGender,
-          ageGender: ageGender,
-          bloodGroup: pBlood,
-          diagnosis: diagnosis,
-          medicines: JSON.stringify(meds),
-          doctorNotes: remarks,
-          advice: remarks,
-          remarks: remarks,
-          followUp: followUp
-        })
-      }).catch(e => {});
 
       // 6. Mark appointment COMPLETED & attach prescription in central registry
       try {
@@ -2867,29 +2837,7 @@
       loadDashboardData();
     }
 
-    function renderHistoryTable() {
-      let history = [];
-      try { history = JSON.parse(localStorage.getItem('niramaya_rx_history_' + currentUserEmail) || '[]'); } catch(err){}
-      const tbody = document.getElementById('tbodyHistory');
-
-      if (history.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:30px; color:var(--ink-soft);">No prescriptions issued yet.</td></tr>`;
-        return;
-      }
-
-      tbody.innerHTML = history.map(r => `
-        <tr>
-          <td><b>${r.rxId}</b></td>
-          <td>${r.pId}</td>
-          <td><b>${r.pName}</b></td>
-          <td>${r.diagnosis}</td>
-          <td>${r.date}</td>
-          <td>
-            <button class="btn btn-primary btn-sm" onclick='openPrintModal(${JSON.stringify(r)})'>🖨️ View / Print PDF</button>
-          </td>
-        </tr>
-      `).join('');
-    }
+    // Completed History is rendered from the server (including past-day visits) by renderHistoryTable() above.
 
     function openPrintModal(rx) {
       document.getElementById('printDocName').textContent = rx.docName || rx.doctorName || docProfile.name;
@@ -2927,28 +2875,55 @@
       document.getElementById('modalPrintPrescription').classList.add('active');
     }
 
-    function viewPatientProfileModal(pId, pName) {
+    async function viewPatientProfileModal(pId, pName) {
       const modal = document.getElementById('modalPatientProfile');
       const content = document.getElementById('modalPatientContent');
+      if (!modal || !content) return;
+      modal.classList.add('active');
+      content.innerHTML = '<div style="padding:20px; text-align:center; color:var(--ink-soft);">Loading patient details...</div>';
+
+      let patient = null;
+      try {
+        const res = await fetch('/api/patients?id=' + encodeURIComponent(pId));
+        if (res.ok) {
+          const list = await res.json();
+          if (Array.isArray(list) && list.length > 0) patient = list[0];
+        }
+      } catch (e) {}
+      if (!patient) {
+        try {
+          const res = await fetch('/api/patients?search=' + encodeURIComponent(pId));
+          if (res.ok) {
+            const list = await res.json();
+            if (Array.isArray(list)) {
+              patient = list.find(p => String(p.patientId || '').toLowerCase() === String(pId || '').toLowerCase()) || null;
+            }
+          }
+        } catch (e) {}
+      }
+
+      const name = (patient && patient.name) || pName || 'Patient';
+      const blood = (patient && patient.bloodGroup) ? patient.bloodGroup : 'Not recorded';
+      const ageGender = patient ? `${patient.age || '-'} Yrs / ${patient.gender || '-'}` : 'Age not recorded';
+      const phone = (patient && patient.phone) ? patient.phone : 'Not recorded';
+      const email = (patient && patient.email) ? patient.email : 'Not recorded';
       content.innerHTML = `
         <div style="display:flex; gap:20px; align-items:center; background:var(--primary-soft); padding:16px; border-radius:12px; margin-bottom:20px;">
-          <div style="width:64px; height:64px; border-radius:50%; background:var(--primary); color:#fff; display:flex; align-items:center; justify-content:center; font-size:1.5rem; font-weight:700;">${pName.slice(0,2).toUpperCase()}</div>
+          <div style="width:64px; height:64px; border-radius:50%; background:var(--primary); color:#fff; display:flex; align-items:center; justify-content:center; font-size:1.5rem; font-weight:700;">${String(name).slice(0,2).toUpperCase()}</div>
           <div>
-            <h3 style="font-family:'Sora'; font-size:1.2rem;">${pName}</h3>
-            <p style="color:var(--primary); font-weight:600; font-size:0.85rem;">Patient ID: ${pId} &nbsp;|&nbsp; Blood Group: O+</p>
+            <h3 style="font-family:'Sora'; font-size:1.2rem;">${name}</h3>
+            <p style="color:var(--primary); font-weight:600; font-size:0.85rem;">Patient ID: ${(patient && patient.patientId) || pId} &nbsp;|&nbsp; Blood Group: ${blood}</p>
           </div>
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px; font-size:0.88rem; margin-bottom:20px;">
-          <div><b>Age / Gender:</b> 28 Yrs / Female</div>
-          <div><b>Phone Number:</b> +91 98765 43210</div>
-          <div><b>Emergency Contact:</b> +91 98765 00000</div>
-          <div><b>Address:</b> 42 Green Avenue, Metro City</div>
-          <div><b>Height / Weight:</b> 165 cm / 62 kg</div>
-          <div><b>Medical History:</b> No Known Allergies</div>
+          <div><b>Age / Gender:</b> ${ageGender}</div>
+          <div><b>Phone Number:</b> ${phone}</div>
+          <div><b>Email:</b> ${email}</div>
+          <div><b>Patient ID:</b> ${(patient && patient.patientId) || pId}</div>
         </div>
+        ${patient ? '' : '<div style="color:#DC2626; font-weight:600;">Patient record was not found on the server.</div>'}
       `;
-      modal.classList.add('active');
     }
 
     function closeModal(id) {
@@ -2977,13 +2952,39 @@
         localStorage.setItem(docProfileKey, JSON.stringify(docProfile));
         broadcastLiveAvailability('Offline / Not Accepting Appointments', 'No', false);
       } catch(e) {}
-      sessionStorage.clear();
-      window.location.href = '/login.html';
+      if (window.niramayaLogout) {
+        window.niramayaLogout();
+      } else {
+        sessionStorage.clear();
+        window.location.href = '/admin/login';
+      }
     }
 
+    let _globalPatientSearchTimer = null;
     function handleGlobalSearch(q) {
-      if (!q) return;
-      showToast(`🔍 Searching for "${q}"...`);
+      const term = (q || '').trim();
+      if (!term) return;
+      clearTimeout(_globalPatientSearchTimer);
+      _globalPatientSearchTimer = setTimeout(async () => {
+        try {
+          const res = await fetch('/api/patients?search=' + encodeURIComponent(term));
+          if (!res.ok) { showToast('Patient search failed.'); return; }
+          const list = await res.json();
+          if (!Array.isArray(list) || list.length === 0) { showToast('⚠️ No patient found for "' + term + '"'); return; }
+          const exact = list.find(p => String(p.patientId || '').toLowerCase() === term.toLowerCase());
+          if (exact) {
+            viewPatientProfileModal(exact.patientId, exact.name);
+            return;
+          }
+          const filterInput = document.getElementById('filterPatientQuery');
+          if (filterInput) filterInput.value = term;
+          switchNav('dashPatients');
+          renderPatientsTable();
+          showToast('🔍 ' + list.length + ' patient(s) found. Open My Patients to view.');
+        } catch (e) {
+          showToast('⚠️ Patient search failed. Please try again.');
+        }
+      }, 300);
     }
 
     function showToast(msg) {

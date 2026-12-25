@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Pharmacist Console & Inventory — Niramaya Smart Hospital</title>
+<script src="/assets/js/auth-guard.js"></script>
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="/css/style.css">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
@@ -1147,23 +1148,8 @@
       if (resComp.ok) apiCompleted = await resComp.json();
     } catch (e) {}
 
-    let localOrders = [];
-    try {
-      localOrders = JSON.parse(localStorage.getItem('niramaya_pharmacy_orders') || '[]');
-    } catch (e) {}
-
-    let combinedToday = new Map();
-    apiToday.forEach(o => {
-      if (o && (o.orderId || o.pharmacyToken)) combinedToday.set(o.orderId || o.pharmacyToken, o);
-    });
-    localOrders.forEach(o => {
-      const st = (o.orderStatus || '').toLowerCase();
-      if (o && (o.orderId || o.pharmacyToken) && !combinedToday.has(o.orderId || o.pharmacyToken) && !st.includes('dispensed') && !st.includes('completed')) {
-        combinedToday.set(o.orderId || o.pharmacyToken, o);
-      }
-    });
-
-    allOrders = Array.from(combinedToday.values());
+    // Orders come from the server database only
+    allOrders = Array.isArray(apiToday) ? apiToday : [];
     renderOrders(allOrders);
     updateStats(allOrders, apiCompleted);
   }
@@ -1249,7 +1235,7 @@
     document.getElementById('statPending').textContent = pending;
     document.getElementById('statDispensed').textContent = dispensed;
     document.getElementById('statRevenue').textContent = '₹' + totalRev.toFixed(2);
-    document.getElementById('statMedicines').textContent = allMedicines.length || '10';
+          document.getElementById('statMedicines').textContent = allMedicines.length || '0';
   }
 
   async function openItemsModal(orderId, pharmacyToken) {
@@ -1285,9 +1271,9 @@
     tbody.innerHTML = items.map(it => {
       const name = it.medicineName || it.name || 'Medicine';
       const str = it.strength || '-';
-      const schedule = (it.morning || 0) + '-' + (it.afternoon || 0) + '-' + (it.night || 0) + ' (' + (it.dosage || 'After Food') + ')';
-      const dur = it.duration || '5 Days';
-      const qty = it.quantity || 10;
+      const schedule = (it.morning || 0) + '-' + (it.afternoon || 0) + '-' + (it.night || 0) + ' (' + (it.dosage || '-') + ')';
+      const dur = it.duration || '-';
+      const qty = it.quantity || 0;
       const price = parseFloat(it.unitPrice || 0);
       const subtotal = parseFloat(it.subtotal || (qty * price));
       total += subtotal;
@@ -1761,8 +1747,9 @@
   }
 
   function logout() {
+    if (window.niramayaLogout) { window.niramayaLogout(); return; }
     sessionStorage.clear();
-    window.location.href = 'login.html';
+    window.location.href = '/admin/login';
   }
 
   // Auto Refresh orders queue every 15s

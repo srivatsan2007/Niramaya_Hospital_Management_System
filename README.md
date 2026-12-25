@@ -99,8 +99,8 @@ hospital-java-app/
 │   │   ├── AppointmentDAO.java       # Booking, counter billing & token approvals
 │   │   ├── DoctorDAO.java            # Specialist schedules & availability
 │   │   ├── NurseDAO.java             # Vitals, shift handovers & ward allocations
-│   │   ├── PharmacyDAO.java          # Medicine catalog, stock alerts & orders
-│   │   ├── LabDAO.java               # Diagnostics, test entries & reports
+│   │   ├── PharmacyOrderDAO.java     # Medicine catalog, stock alerts & orders
+│   │   ├── LabReportDAO.java         # Diagnostics, test entries & reports
 │   │   └── OnlineConsultationDAO.java# Telemedicine rooms & session history
 │   └── model/                        # Java POJOs (Appointment, Prescription, etc.)
 ├── public/
@@ -191,10 +191,12 @@ docker run -p 8080:8080 niramaya-hospital
 ---
 
 ## 🛡️ Database & Security Features
-* **Dual Database Resilience**: Uses cloud Neon PostgreSQL with automatic embedded SQLite failover if internet connectivity is interrupted.
-* **SQL Injection Protection**: 100% prepared statements (`PreparedStatement`) across all Data Access Objects.
-* **Path-Traversal Prevention**: `StaticFileHandler` validates file resolution within the `public/` directory root.
-* **CORS & Multi-Origin Headers**: Pre-configured for cloud web apps and cross-device testing.
+* **Dual Database Resilience**: Uses cloud Neon PostgreSQL when `DATABASE_URL`, `POSTGRES_URL` or `NEON_DB_URL` is set. Without these variables it uses the embedded SQLite database. To restore Neon PostgreSQL, set the variables again.
+* **Server-Side Sessions**: A successful login creates a random server-side session. The session ID is kept in an `HttpOnly`, `SameSite=Lax` cookie. All `/api/*` routes except login, register, OTP, password reset, contact form and `GET /api/doctors` need a valid session. The server also checks the role for admin, receptionist, nurse, doctor, pharmacy and lab actions.
+* **Password Storage**: Passwords are stored as salted PBKDF2-HMAC-SHA256 hashes. Old plain-text and SHA-256 rows still work and are upgraded to PBKDF2 at the next successful login. Demo accounts keep the password `demo1234`.
+* **SQL Injection Protection**: Most queries use prepared statements (`PreparedStatement`). The admin query console is restricted to signed-in administrators and accepts one statement per request.
+* **Path-Traversal Prevention**: `StaticFileHandler` only serves files inside `public/` and `Reports/`, and generated reports need a signed-in user.
+* **No Hardcoded Secrets**: Database host, user and password come from environment variables only. No CORS wildcard is sent.
 
 ---
 
