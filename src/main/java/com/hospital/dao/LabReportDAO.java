@@ -14,7 +14,7 @@ import java.util.List;
 public class LabReportDAO {
 
     public boolean createReport(LabReport report) {
-        String sql = "INSERT INTO lab_reports (report_id, booking_id, patient_id, doctor_id, test_name, result, observation, remarks, report_file, uploaded_by, report_date, status, report_uploaded_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        String sql = "INSERT INTO lab_reports (report_id, booking_id, patient_id, doctor_id, test_name, result, observation, remarks, report_file, uploaded_by, report_date, status, report_uploaded_at, created_at, patient_name, patient_age, patient_gender, doctor_name, department, verified_by, test_data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         String nowStr = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
         try (Connection conn = DBConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -32,6 +32,13 @@ public class LabReportDAO {
             ps.setString(12, report.getStatus() != null ? report.getStatus() : "Ready");
             ps.setString(13, nowStr);
             ps.setString(14, nowStr);
+            ps.setString(15, report.getPatientName() != null ? report.getPatientName() : "");
+            ps.setString(16, report.getPatientAge() != null ? report.getPatientAge() : "");
+            ps.setString(17, report.getPatientGender() != null ? report.getPatientGender() : "");
+            ps.setString(18, report.getDoctorName() != null ? report.getDoctorName() : "");
+            ps.setString(19, report.getDepartment() != null ? report.getDepartment() : "");
+            ps.setString(20, report.getVerifiedBy() != null ? report.getVerifiedBy() : "");
+            ps.setString(21, report.getTestDataJson() != null ? report.getTestDataJson() : "");
 
             return ps.executeUpdate() > 0;
         } catch (SQLException e) {
@@ -174,6 +181,7 @@ public class LabReportDAO {
         try { if (rs.getString("doctor_name") != null) rep.setDoctorName(rs.getString("doctor_name")); } catch(Exception e){}
         try { if (rs.getString("department") != null) rep.setDepartment(rs.getString("department")); } catch(Exception e){}
         try { if (rs.getString("verified_by") != null) rep.setVerifiedBy(rs.getString("verified_by")); } catch(Exception e){}
+        try { if (rs.getString("test_data_json") != null) rep.setTestDataJson(rs.getString("test_data_json")); } catch(Exception e){}
         return rep;
     }
 }

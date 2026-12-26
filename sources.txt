@@ -89,3 +89,4 @@ src/main/java/com/hospital/service/PatientManagement.java
 src/main/java/com/hospital/service/QRCodeGenerator.java
 src/main/java/com/hospital/service/ReportGenerator.java
 src/main/java/com/hospital/service/StockManager.java
+src/main/java/com/hospital/service/HospitalDocuments.java

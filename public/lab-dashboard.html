@@ -941,7 +941,7 @@
           <td>${r.uploadedBy || 'Senior Tech'}</td>
           <td><span class="badge badge-completed">${r.status || 'Completed'}</span></td>
           <td>
-            <a href="/Reports/${r.reportFile || 'LabReport_' + (r.bookingId||'101') + '.pdf'}" target="_blank" class="btn btn-teal">
+            <a href="/api/documents/lab-report?reportId=${encodeURIComponent(r.reportId)}" target="_blank" class="btn btn-teal">
               <i class="fa-solid fa-file-pdf"></i> View Report PDF
             </a>
           </td>
@@ -1409,7 +1409,7 @@
           <td>${r.reportDate}</td>
           <td><span class="badge badge-completed">${r.status || 'Ready'}</span></td>
           <td>
-            <a href="/Reports/${r.reportFile || 'LabReport_' + r.reportId + '.pdf'}" target="_blank" class="btn btn-teal">
+            <a href="/api/documents/lab-report?reportId=${encodeURIComponent(r.reportId)}&download=1" target="_blank" class="btn btn-teal">
               <i class="fa-solid fa-file-pdf"></i> Download PDF
             </a>
           </td>

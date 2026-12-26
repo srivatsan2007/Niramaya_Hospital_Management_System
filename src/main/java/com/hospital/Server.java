@@ -619,6 +619,11 @@ public class Server {
         // Bilingual Tamil and English Patient Assistant API
         addRoute(server, "/api/patient/assistant", new PatientAssistantHandler());
 
+        // Database-driven document PDF endpoints (lab report, pharmacy invoice, prescription)
+        addRoute(server, "/api/documents/lab-report", new DocumentHandler("lab"));
+        addRoute(server, "/api/documents/pharmacy-invoice", new DocumentHandler("invoice"));
+        addRoute(server, "/api/documents/prescription", new DocumentHandler("prescription"));
+
 
         // Seed initial demo Pharmacy Orders if empty
         if (pharmacyOrderDAO.getAllOrders().isEmpty()) {
@@ -747,19 +752,18 @@ public class Server {
                 }
             }
 
-            // AUTHORITATIVE DOCUMENT RECOVERY & 404 RESILIENCY
-            if (!Files.exists(filePath) && (requestPath.startsWith("/Reports/") || requestPath.startsWith("/reports/"))) {
+            // DATABASE-DRIVEN DOCUMENT GENERATION (always rebuild from current DB records)
+            if (requestPath.startsWith("/Reports/") || requestPath.startsWith("/reports/")) {
                 String sub = requestPath.replaceFirst("(?i)^/reports/", "");
                 String cleanSub = sub.toLowerCase();
+                SessionInfo docSession = getSession(exchange);
+                String docRole = docSession != null ? normalizeRoleName(docSession.role) : "";
+                String docUserId = docSession != null && docSession.userId != null ? docSession.userId.trim() : "";
                 try {
                     if (cleanSub.contains("labreport") || cleanSub.startsWith("labreport")) {
-                        String repId = null;
-                        if (sub.contains("_")) {
-                            String[] parts = sub.replace(".pdf", "").replace(".html", "").split("_");
-                            repId = parts[parts.length - 1];
-                        }
+                        String repId = extractLastToken(sub);
                         com.hospital.model.LabReport rep = null;
-                        if (repId != null && !repId.isEmpty()) {
+                        if (!repId.isEmpty()) {
                             rep = labReportDAO.getReportById(repId);
                         }
                         if (rep == null) {
@@ -772,15 +776,21 @@ public class Server {
                             }
                         }
                         if (rep != null) {
+                            if ("patient".equals(docRole) && (rep.getPatientId() == null || !rep.getPatientId().trim().equalsIgnoreCase(docUserId))) {
+                                send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only access your own documents.\"}");
+                                return;
+                            }
                             File gen = com.hospital.service.PDFGenerator.generateReportPDF(rep, null);
                             if (gen != null && gen.exists()) {
                                 filePath = gen.toPath();
+                                if (queryIsDownload(exchange) && "patient".equals(docRole)) {
+                                    try { labReportDAO.logDownload(rep.getReportId()); } catch (Exception ignored) {}
+                                }
                             }
                         }
                     } else if (cleanSub.contains("invoice") || cleanSub.contains("pharmacy")) {
-                        String tokenOrId = null;
+                        String tokenOrId = extractLastToken(sub);
                         String[] parts = sub.replace(".pdf", "").replace(".html", "").split("_");
-                        tokenOrId = parts[parts.length - 1];
                         com.hospital.model.PharmacyOrder ord = pharmacyOrderDAO.getOrderById(tokenOrId);
                         if (ord == null && parts.length > 2) {
                             ord = pharmacyOrderDAO.getOrderById(parts[1]);
@@ -794,10 +804,33 @@ public class Server {
                             }
                         }
                         if (ord != null) {
+                            if ("patient".equals(docRole) && (ord.getPatientId() == null || !ord.getPatientId().trim().equalsIgnoreCase(docUserId))) {
+                                send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only access your own documents.\"}");
+                                return;
+                            }
                             List<com.hospital.model.PharmacyOrderItem> items = pharmacyOrderDAO.getOrderItems(ord.getOrderId());
-                            File gen = com.hospital.service.PDFGenerator.generatePharmacyInvoicePDF(ord, items, "Patient", "Consulting Doctor");
+                            File gen = com.hospital.service.PDFGenerator.generatePharmacyInvoicePDF(ord, items, null, null);
                             if (gen != null && gen.exists()) {
                                 filePath = gen.toPath();
+                                if (queryIsDownload(exchange) && "patient".equals(docRole)) {
+                                    try { pharmacyOrderDAO.logInvoiceDownload(ord.getOrderId()); } catch (Exception ignored) {}
+                                }
+                            }
+                        }
+                    } else if (cleanSub.contains("prescription") || cleanSub.startsWith("rx")) {
+                        String rxId = extractLastToken(sub);
+                        com.hospital.model.Prescription rx = prescriptionDAO.getPrescriptionById(rxId);
+                        if (rx != null) {
+                            if ("patient".equals(docRole) && (rx.getPatientId() == null || !rx.getPatientId().trim().equalsIgnoreCase(docUserId))) {
+                                send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only access your own documents.\"}");
+                                return;
+                            }
+                            File gen = com.hospital.service.PDFGenerator.generatePrescriptionPDF(rx);
+                            if (gen != null && gen.exists()) {
+                                filePath = gen.toPath();
+                                if (queryIsDownload(exchange) && "patient".equals(docRole)) {
+                                    try { prescriptionDAO.logDownload(rx.getPrescriptionId()); } catch (Exception ignored) {}
+                                }
                             }
                         }
                     }
@@ -2320,6 +2353,8 @@ public class Server {
                     String docName = p.getDoctorName() != null ? p.getDoctorName() : "";
                     String docDept = p.getDoctorDept() != null ? p.getDoctorDept() : "";
                     String ageGender = !pAge.isEmpty() && !pGender.isEmpty() ? (pAge + " / " + pGender) : (!pAge.isEmpty() ? pAge : pGender);
+                    // Normalise legacy double-escaped medicine JSON so browsers can parse it directly.
+                    String medsClean = p.getMedicines() != null ? p.getMedicines().replace("\\\"", "\"") : "";
 
                     sb.append(String.format(
                             "{\"prescriptionId\":\"%s\",\"rxId\":\"%s\",\"appointmentId\":\"%s\",\"doctorId\":\"%s\",\"doctorName\":\"%s\",\"docName\":\"%s\",\"doctorDept\":\"%s\",\"docDept\":\"%s\",\"patientId\":\"%s\",\"pId\":\"%s\",\"patientName\":\"%s\",\"pName\":\"%s\",\"patient\":\"%s\",\"patientAge\":\"%s\",\"age\":\"%s\",\"pAge\":\"%s\",\"patientGender\":\"%s\",\"gender\":\"%s\",\"pGender\":\"%s\",\"ageGender\":\"%s\",\"bloodGroup\":\"%s\",\"blood\":\"%s\",\"pBlood\":\"%s\",\"diagnosis\":\"%s\",\"medicines\":\"%s\",\"doctorNotes\":\"%s\",\"advice\":\"%s\",\"remarks\":\"%s\",\"followUp\":\"%s\",\"createdDate\":\"%s\",\"date\":\"%s\"}",
@@ -2333,7 +2368,7 @@ public class Server {
                             escape(pGender), escape(pGender), escape(pGender),
                             escape(ageGender),
                             escape(pBlood), escape(pBlood), escape(pBlood),
-                            escape(p.getDiagnosis()), escape(p.getMedicines()),
+                            escape(p.getDiagnosis()), escape(medsClean),
                             escape(p.getDoctorNotes()), escape(p.getDoctorNotes()), escape(p.getDoctorNotes()),
                             escape(p.getFollowUp()),
                             escape(p.getCreatedDate()), escape(p.getCreatedDate())));
@@ -3567,7 +3602,7 @@ public class Server {
                     if (dept.isEmpty()) dept = "General Medicine";
 
                     sb.append(String.format(
-                            "{\"reportId\":\"%s\",\"bookingId\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"patientAge\":\"%s\",\"patientGender\":\"%s\",\"doctorId\":\"%s\",\"doctorName\":\"%s\",\"department\":\"%s\",\"testName\":\"%s\",\"result\":\"%s\",\"observation\":\"%s\",\"remarks\":\"%s\",\"reportFile\":\"%s\",\"uploadedBy\":\"%s\",\"verifiedBy\":\"%s\",\"reportDate\":\"%s\",\"status\":\"%s\"}",
+                            "{\"reportId\":\"%s\",\"bookingId\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"patientAge\":\"%s\",\"patientGender\":\"%s\",\"doctorId\":\"%s\",\"doctorName\":\"%s\",\"department\":\"%s\",\"testName\":\"%s\",\"result\":\"%s\",\"observation\":\"%s\",\"remarks\":\"%s\",\"reportFile\":\"%s\",\"uploadedBy\":\"%s\",\"verifiedBy\":\"%s\",\"reportDate\":\"%s\",\"status\":\"%s\",\"testDataJson\":\"%s\"}",
                             escape(r.getReportId()), escape(r.getBookingId()), escape(r.getPatientId()),
                             escape(pName),
                             escape(pAge), escape(pGender), escape(r.getDoctorId()),
@@ -3576,7 +3611,8 @@ public class Server {
                             escape(r.getObservation()),
                             escape(r.getRemarks()), escape(r.getReportFile()), escape(r.getUploadedBy()),
                             escape(r.getVerifiedBy()),
-                            escape(r.getReportDate()), escape(r.getStatus())));
+                            escape(r.getReportDate()), escape(r.getStatus()),
+                            escape((r.getTestDataJson() == null ? "" : r.getTestDataJson()).replace("\\\"", "\"")).replace("\n", " ").replace("\r", " ")));
                     if (i < list.size() - 1)
                         sb.append(",");
                 }
@@ -3669,6 +3705,97 @@ public class Server {
                         ok, escape(repId), escape(pdfFileName)));
             }
         }
+    }
+
+    // GET /api/documents/lab-report?reportId=... | /api/documents/pharmacy-invoice?orderId=... | /api/documents/prescription?prescriptionId=...
+    static class DocumentHandler implements HttpHandler {
+        final String kind;
+        DocumentHandler(String kind) { this.kind = kind; }
+
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
+                return;
+            }
+            SessionInfo s = getSession(exchange);
+            if (s == null) {
+                send(exchange, 401, "application/json", "{\"success\":false,\"authRequired\":true,\"message\":\"Please sign in to view documents.\"}");
+                return;
+            }
+            String role = normalizeRoleName(s.role);
+            String userId = s.userId != null ? s.userId.trim() : "";
+            Map<String, String> q = parseQueryParams(exchange.getRequestURI());
+            String id = q.getOrDefault("id", "").trim();
+            if (id.isEmpty()) {
+                if ("lab".equals(kind)) id = q.getOrDefault("reportId", "").trim();
+                else if ("invoice".equals(kind)) id = q.getOrDefault("orderId", q.getOrDefault("invoiceId", "")).trim();
+                else id = q.getOrDefault("prescriptionId", q.getOrDefault("rxId", "")).trim();
+            }
+            boolean download = queryIsDownload(exchange);
+            byte[] bytes; String filename; String ownerPatientId = "";
+
+            if ("lab".equals(kind)) {
+                if (id.isEmpty()) { send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"reportId is required\"}"); return; }
+                com.hospital.model.LabReport rep = labReportDAO.getReportById(id);
+                if (rep == null) { send(exchange, 404, "application/json", "{\"success\":false,\"message\":\"Report not found\"}"); return; }
+                ownerPatientId = rep.getPatientId() == null ? "" : rep.getPatientId().trim();
+                bytes = com.hospital.service.HospitalDocuments.labReportPdf(rep);
+                filename = "Niramaya_Lab_Report_" + id + ".pdf";
+                if (download) { try { labReportDAO.logDownload(id); } catch (Exception ignored) {} }
+            } else if ("invoice".equals(kind)) {
+                if (id.isEmpty()) { send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"orderId is required\"}"); return; }
+                com.hospital.model.PharmacyOrder ord = pharmacyOrderDAO.getOrderById(id);
+                if (ord == null) { send(exchange, 404, "application/json", "{\"success\":false,\"message\":\"Invoice not found\"}"); return; }
+                ownerPatientId = ord.getPatientId() == null ? "" : ord.getPatientId().trim();
+                bytes = com.hospital.service.HospitalDocuments.pharmacyInvoicePdf(ord.getOrderId());
+                filename = "Niramaya_Pharmacy_Invoice_" + ord.getOrderId() + ".pdf";
+                if (download) { try { pharmacyOrderDAO.logInvoiceDownload(ord.getOrderId()); } catch (Exception ignored) {} }
+            } else {
+                if (id.isEmpty()) { send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"prescriptionId is required\"}"); return; }
+                com.hospital.model.Prescription rx = prescriptionDAO.getPrescriptionById(id);
+                if (rx == null) { send(exchange, 404, "application/json", "{\"success\":false,\"message\":\"Prescription not found\"}"); return; }
+                ownerPatientId = rx.getPatientId() == null ? "" : rx.getPatientId().trim();
+                bytes = com.hospital.service.HospitalDocuments.prescriptionPdf(rx);
+                filename = "Niramaya_Prescription_" + id + ".pdf";
+                if (download) { try { prescriptionDAO.logDownload(id); } catch (Exception ignored) {} }
+            }
+
+            if ("patient".equals(role) && !ownerPatientId.equalsIgnoreCase(userId)) {
+                send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only access your own documents.\"}");
+                return;
+            }
+            if (bytes == null || bytes.length == 0) {
+                send(exchange, 500, "application/json", "{\"success\":false,\"message\":\"Could not generate document\"}");
+                return;
+            }
+            exchange.getResponseHeaders().set("Content-Type", "application/pdf");
+            exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+            exchange.getResponseHeaders().set("Cache-Control", "no-store");
+            exchange.getResponseHeaders().set("Content-Disposition", (download ? "attachment" : "inline") + "; filename=\"" + filename + "\"");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        }
+    }
+
+    private static String extractLastToken(String filename) {
+        if (filename == null) return "";
+        String base = filename.replaceAll("(?i)\\.(pdf|html|htm)$", "");
+        String last = base;
+        if (base.contains("_")) {
+            String[] parts = base.split("_");
+            last = parts[parts.length - 1];
+        } else if (base.contains("/")) {
+            last = base.substring(base.lastIndexOf('/') + 1);
+        }
+        return last.trim();
+    }
+
+    private static boolean queryIsDownload(HttpExchange exchange) {
+        String query = exchange.getRequestURI().getQuery();
+        return query != null && (query.contains("download=true") || query.contains("download=1"));
     }
 
     static class OtpHandler implements HttpHandler {

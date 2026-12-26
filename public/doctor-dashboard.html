@@ -1219,7 +1219,7 @@
             list.forEach(r => {
               const pId = r.patientId || '';
               const rId = r.reportId || 'REP-100842';
-              const pdfUrl = `/Reports/${r.reportFile || ('LabReport_' + pId + '_' + rId + '.pdf')}`;
+              const pdfUrl = `/api/documents/lab-report?reportId=${encodeURIComponent(rId)}`;
 
               const tr = document.createElement('tr');
               tr.innerHTML = `
@@ -1524,7 +1524,8 @@
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;" class="no-print">
         <h3 style="font-family:'Sora'; font-size:1.1rem; font-weight:700;">📄 Printable Digital Prescription</h3>
         <div style="display:flex; gap:10px;">
-          <button class="btn btn-primary btn-sm" onclick="window.print()">🖨️ Print Prescription</button>
+          <button class="btn btn-primary btn-sm" onclick="openDoctorRxPdf(false)">🖨️ Print Prescription</button>
+          <button class="btn btn-outline btn-sm" onclick="openDoctorRxPdf(true)">📥 Download PDF</button>
           <button class="btn btn-outline btn-sm" onclick="closeModal('modalPrintPrescription')">✕ Close</button>
         </div>
       </div>
@@ -2903,7 +2904,16 @@
 
     // Completed History is rendered from the server (including past-day visits) by renderHistoryTable() above.
 
+    window.openDoctorRxPdf = function(download) {
+      const id = window.currentDoctorRxId;
+      if (!id) { showToast('⚠️ Prescription ID is not available.'); return; }
+      window.open('/api/documents/prescription?prescriptionId=' + encodeURIComponent(id) + (download ? '&download=1' : ''), '_blank');
+    };
+
     function openPrintModal(rx) {
+      window.currentDoctorRxId = rx.rxId || rx.prescriptionId || '';
+      const signEl = document.getElementById('printSignName');
+      if (signEl) signEl.textContent = rx.docName || rx.doctorName || docProfile.name || '-';
       document.getElementById('printDocName').textContent = rx.docName || rx.doctorName || docProfile.name;
       const deptEl = document.getElementById('printDocDept');
       if (deptEl) deptEl.textContent = rx.docDept || rx.doctorDept || (docProfile.dept ? docProfile.dept + ' Specialist' : 'General Medicine Specialist');

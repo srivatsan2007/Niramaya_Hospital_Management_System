@@ -199,6 +199,19 @@ public class DBConnection {
                  Statement alterStmt = alterConn.createStatement()) {
                 try { alterStmt.execute("ALTER TABLE patient_vitals ADD COLUMN nurse_notes TEXT"); } catch (Exception ignored) {}
                 try { alterStmt.execute("ALTER TABLE staff ADD COLUMN gender VARCHAR(10)"); } catch (Exception ignored) {}
+                // Extended laboratory report columns needed for the redesigned, database-driven report
+                String[] labReportCols = {
+                        "ALTER TABLE lab_reports ADD COLUMN patient_name VARCHAR(100)",
+                        "ALTER TABLE lab_reports ADD COLUMN patient_age VARCHAR(50)",
+                        "ALTER TABLE lab_reports ADD COLUMN patient_gender VARCHAR(50)",
+                        "ALTER TABLE lab_reports ADD COLUMN doctor_name VARCHAR(100)",
+                        "ALTER TABLE lab_reports ADD COLUMN department VARCHAR(100)",
+                        "ALTER TABLE lab_reports ADD COLUMN verified_by VARCHAR(150)",
+                        "ALTER TABLE lab_reports ADD COLUMN test_data_json TEXT"
+                };
+                for (String labColSql : labReportCols) {
+                    try { alterStmt.execute(labColSql); } catch (Exception ignored) {}
+                }
             } catch (Exception ignored) {}
         } catch (Exception e) {
             System.err.println("[SQL Exception] DB Connection Init Warning: " + e.getMessage());

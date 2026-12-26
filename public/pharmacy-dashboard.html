@@ -1499,17 +1499,8 @@
   }
 
   async function downloadInvoice(orderId) {
-    try {
-      const res = await fetch(`/api/pharmacy/invoice?orderId=${encodeURIComponent(orderId)}`);
-      const data = await res.json();
-      if (data.pdfFile) {
-        window.open('/' + data.pdfFile, '_blank');
-      } else {
-        showToast('📄 Generating Pharmacy Invoice PDF...');
-      }
-    } catch(e) {
-      showToast('⚠️ Invoice download error.');
-    }
+    if (!orderId) { showToast('⚠️ Invoice reference is missing.'); return; }
+    window.open('/api/documents/pharmacy-invoice?orderId=' + encodeURIComponent(orderId) + '&download=1', '_blank');
   }
 
   /* INVENTORY LOGIC */
@@ -2867,6 +2858,27 @@
     const invModal = document.getElementById('pharmacyInvoiceModal');
     const modalInvNo = document.getElementById('pharmInvNumber')?.value;
     const isModalActive = invModal && (invModal.classList.contains('show') || invModal.style.display === 'flex' || modalInvNo === invNo);
+
+    // Prefer the database-driven server PDF for saved orders / saved invoices.
+    let targetOrderId = '';
+    if (isModalActive) {
+      targetOrderId = (document.getElementById('pharmInvOrderRef')?.value || '').trim();
+    } else {
+      try {
+        const savedInvs = JSON.parse(localStorage.getItem('niramaya_pharmacy_invoices') || '[]');
+        const matchInv = savedInvs.find(x => x.invoiceNo === invNo || x.orderRef === invNo || x.orderId === invNo || x.pharmacyToken === invNo);
+        if (matchInv) targetOrderId = matchInv.orderRef || matchInv.orderId || matchInv.pharmacyToken || '';
+      } catch(e){}
+      if (!targetOrderId) targetOrderId = invNo || '';
+    }
+    if (targetOrderId && (targetOrderId.toUpperCase().startsWith('ORD-') || targetOrderId.toUpperCase().startsWith('PHA-'))) {
+      window.open('/api/documents/pharmacy-invoice?orderId=' + encodeURIComponent(targetOrderId), '_blank');
+      return;
+    }
+    if (invNo && invNo.toUpperCase().startsWith('ORD-')) {
+      window.open('/api/documents/pharmacy-invoice?orderId=' + encodeURIComponent(invNo), '_blank');
+      return;
+    }
 
     // 1. If Invoice Generation/Edit modal is currently open, read LIVE input values and table rows directly!
     if (isModalActive && modalInvNo) {

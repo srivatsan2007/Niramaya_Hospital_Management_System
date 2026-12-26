@@ -2149,7 +2149,7 @@
     <!-- Modal Footer Actions -->
     <div style="background: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center;">
       <button type="button" class="btn btn-ghost" id="btnDownloadRxTxt" style="font-weight: 700; color: #0D6EFD; border: 1px solid #0D6EFD; padding: 6px 14px; font-size: 0.82rem;">
-        📥 Download Digital File (.txt)
+        📥 Download Prescription PDF
       </button>
       <div style="display: flex; gap: 10px;">
         <button type="button" class="btn btn-ghost" id="btnCloseRxModalBtn" style="padding: 6px 14px; font-size: 0.82rem;">Close</button>
@@ -2829,8 +2829,8 @@
     const patientNameStr = rx.pName || rx.patientName || (rx.patient && rx.patient !== 'Guest Patient' ? rx.patient : '') || rx.name || savedName;
     const patientIdStr = rx.pId || rx.patientId || savedPatientId;
     const dateStr = rx.date || rx.createdDate || new Date().toLocaleDateString('en-US', { day: '2-digit', month: 'short', year: 'numeric' });
-    const diagnosisStr = rx.diagnosis || 'General Clinical Consultation';
-    const adviceStr = rx.advice || rx.remarks || rx.doctorNotes || 'Follow prescribed medication schedule and drink adequate water.';
+    const diagnosisStr = rx.diagnosis || 'Not recorded';
+    const adviceStr = rx.advice || rx.remarks || rx.doctorNotes || '';
 
     // Extract Age, Gender & Blood from prescription first, falling back to patient profile
     const rxAge = rx.pAge || rx.age || rx.patientAge;
@@ -2856,18 +2856,21 @@
     document.getElementById('rxModalPatientId').textContent = patientIdStr;
     document.getElementById('rxModalAgeGender').textContent = ageGenderDisplay;
     document.getElementById('rxModalDiagnosis').textContent = diagnosisStr;
-    document.getElementById('rxModalAdvice').textContent = adviceStr;
+    document.getElementById('rxModalAdvice').textContent = adviceStr || 'Not recorded';
 
     // Render Medications Table
     const tbody = document.getElementById('rxModalMedsTbody');
     let medsArr = rx.meds || rx.medicines || [];
     if (typeof medsArr === 'string') {
-      try { medsArr = JSON.parse(medsArr); } catch(e){ medsArr = []; }
+      try {
+        medsArr = JSON.parse(medsArr);
+      } catch(e) {
+        try { medsArr = JSON.parse(medsArr.replace(/\\"/g, '"')); } catch(e2) { medsArr = []; }
+      }
     }
     if (!Array.isArray(medsArr) || medsArr.length === 0) {
-      medsArr = [{ name: 'Paracetamol 650mg', m: 1, a: 0, n: 1, timing: 'After Food', days: 5 }];
-    }
-
+      tbody.innerHTML = '<tr><td colspan="6" style="padding:12px; text-align:center; color:#64748B;">No medicines recorded on this prescription.</td></tr>';
+    } else {
     tbody.innerHTML = medsArr.map(m => {
       let mName = m.name || 'Medicine';
       let mMorning = m.m !== undefined ? m.m : (m.dosage ? (m.dosage.includes('1-') ? 1 : 0) : 1);
@@ -2887,6 +2890,7 @@
         </tr>
       `;
     }).join('');
+    }
 
     // Generate Verification QR Code
     const qrDiv = document.getElementById('rxModalQrCode');
@@ -2909,6 +2913,10 @@
 
     // Handler for Print / Save as PDF
     document.getElementById('btnPrintRxPdfBtn').onclick = () => {
+      if (rxIdStr) {
+        window.open('/api/documents/prescription?prescriptionId=' + encodeURIComponent(rxIdStr), '_blank');
+        return;
+      }
       const printWin = window.open('', '_blank', 'width=850,height=900');
       const printableHTML = document.getElementById('rxPrintableArea').innerHTML;
       printWin.document.write(`
@@ -2938,6 +2946,11 @@
 
     // Handler for Download Digital File (.txt)
     document.getElementById('btnDownloadRxTxt').onclick = () => {
+      if (rxIdStr) {
+        window.location.href = '/api/documents/prescription?prescriptionId=' + encodeURIComponent(rxIdStr) + '&download=1';
+        showToast('📥 Downloading prescription PDF...');
+        return;
+      }
       const textContent = `
 ================================================================================
                     NIRAMAYA HOSPITALS & HEALTHCARE
@@ -3010,6 +3023,16 @@ ${adviceStr}
     if (prescs.length === 0 && Array.isArray(window.cachedPatientRxList) && window.cachedPatientRxList.length > 0) {
       prescs = window.cachedPatientRxList;
     }
+
+    // Normalise medicine lists coming from the server (JSON string or array).
+    prescs = prescs.map(p => {
+      if (!Array.isArray(p.meds) && typeof p.medicines === 'string') {
+        try { p.meds = JSON.parse(p.medicines); }
+        catch(e) { try { p.meds = JSON.parse(p.medicines.replace(/\\"/g, '"')); } catch(e2) { p.meds = []; } }
+      }
+      if (!Array.isArray(p.meds)) p.meds = [];
+      return p;
+    });
 
     if (prescs.length === 0) {
       container.innerHTML = '<div class="panel" style="padding:40px; text-align:center; color:var(--ink-soft); font-weight:600;">📋 No active prescriptions issued for your account yet.</div>';
@@ -5415,6 +5438,16 @@ BARCODE SYMBOL    : ||| | |||| | ||| |||| ${savedPatientId}
 
   // Download Prescription File
   document.getElementById('btnDownloadRx')?.addEventListener('click', () => {
+    let rxList = Array.isArray(window.cachedPatientRxList) ? window.cachedPatientRxList : [];
+    if (rxList.length === 0) { try { rxList = JSON.parse(localStorage.getItem('niramaya_prescriptions_' + savedPatientId) || '[]'); } catch(e) {} }
+    const latestRx = rxList[0];
+    if (latestRx && (latestRx.rxId || latestRx.prescriptionId)) {
+      const latestRxId = latestRx.rxId || latestRx.prescriptionId;
+      window.open('/api/documents/prescription?prescriptionId=' + encodeURIComponent(latestRxId) + '&download=1', '_blank');
+      return;
+    }
+    alert('No active prescription available to download.');
+    return;
     const userBookings = JSON.parse(localStorage.getItem(userBookingsKey) || '[]');
     const latest = userBookings.length > 0 ? userBookings[0] : null;
     if (!latest) {
@@ -6277,8 +6310,8 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
         const pId = r.patientId || savedPatientId || '';
         const rId = r.reportId || 'REP-100842';
         const reportFileName = r.reportFile || ('LabReport_' + pId + '_' + rId + '.pdf');
-        const pdfUrl = `/Reports/${reportFileName}`;
-        const downloadUrl = `/Reports/${reportFileName}?download=true`;
+        const pdfUrl = `/api/documents/lab-report?reportId=${encodeURIComponent(rId)}`;
+        const downloadUrl = `/api/documents/lab-report?reportId=${encodeURIComponent(rId)}&download=1`;
 
         let matchedDoc = r.doctorName;
         if (r.bookingId) {
@@ -6344,14 +6377,8 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
     let activeReportObj = null;
 
     window.openViewLabReportModal = function(repId) {
-      const rep = currentLabReports.find(r => r.reportId === repId) || {
-        reportId: repId || 'REP-100842',
-        testName: 'Complete Blood Count (CBC) & Lipid Panel',
-        result: 'Hemoglobin: 14.2 g/dL | RBC: 4.8 million/mcL | WBC: 6,500 /mcL',
-        observation: 'Platelet counts and Lipid profile levels within optimal physiological limits.',
-        remarks: 'Sample processed in automated clinical analyzer. No clinical abnormalities detected.',
-        reportDate: '29 Jul 2026'
-      };
+      const rep = currentLabReports.find(r => r.reportId === repId);
+      if (!rep) { showToast('⚠️ Report details are not available.'); return; }
 
       activeReportObj = rep;
 
@@ -6372,15 +6399,17 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
       let rowsHtml = '';
       if (rep.testDataJson && rep.testDataJson.trim().startsWith('{')) {
         try {
-          const parsed = JSON.parse(rep.testDataJson);
+          let parsed;
+          try { parsed = JSON.parse(rep.testDataJson); }
+          catch(e) { parsed = JSON.parse(rep.testDataJson.replace(/\\"/g, '"')); }
           for (const [k, v] of Object.entries(parsed)) {
             if (['Clinical Interpretation', 'Pathologist Remarks', 'Remarks', 'Interpretation'].includes(k)) continue;
             rowsHtml += `
               <tr style="border-bottom:1px solid #E2E8F0;">
                 <td style="padding:8px 12px;"><b>${k}</b></td>
-                <td style="padding:8px 12px; font-weight:700; color:#00C853;">${v}</td>
-                <td style="padding:8px 12px; color:#64748B;">Clinical Reference</td>
-                <td style="padding:8px 12px; color:#00C853;">Normal</td>
+                <td style="padding:8px 12px; font-weight:700; color:#0A4DA6;">${v}</td>
+                <td style="padding:8px 12px; color:#64748B;">—</td>
+                <td style="padding:8px 12px; color:#64748B;">—</td>
               </tr>
             `;
           }
@@ -6390,10 +6419,10 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
       if (!rowsHtml) {
         rowsHtml = `
           <tr style="border-bottom:1px solid #E2E8F0;">
-            <td style="padding:8px 12px;"><b>Primary Parameter</b></td>
-            <td style="padding:8px 12px; font-weight:700; color:#00C853;">${rep.result || 'Normal Physiological Limits'}</td>
-            <td style="padding:8px 12px;">Standard Reference</td>
-            <td style="padding:8px 12px; color:#00C853;">Normal</td>
+            <td style="padding:8px 12px;"><b>Result</b></td>
+            <td style="padding:8px 12px; font-weight:700; color:#0A4DA6;">${rep.result || '—'}</td>
+            <td style="padding:8px 12px; color:#64748B;">—</td>
+            <td style="padding:8px 12px; color:#64748B;">—</td>
           </tr>
         `;
       }
@@ -6407,11 +6436,9 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
     };
 
     window.downloadLabReportPdf = function(rId) {
-      const repId = rId || (activeReportObj ? activeReportObj.reportId : 'REP-100842');
-      const pId = typeof savedPatientId !== 'undefined' ? savedPatientId : 'PT100842';
-      const fileName = (activeReportObj && activeReportObj.reportFile) ? activeReportObj.reportFile : `LabReport_${pId}_${repId}.pdf`;
-      const pdfUrl = `/Reports/${fileName}?download=true`;
-      window.open(pdfUrl, '_blank');
+      const repId = rId || (activeReportObj ? activeReportObj.reportId : '');
+      if (!repId) { showToast('⚠️ No report selected.'); return; }
+      window.open('/api/documents/lab-report?reportId=' + encodeURIComponent(repId) + '&download=1', '_blank');
     };
 
     // Live Payment Status Sync across tabs when Admin/Receptionist marks Pay at Counter as Paid
@@ -6745,17 +6772,8 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
     };
 
     window.downloadPharmacyInvoice = async function(orderId) {
-      try {
-        const res = await fetch(`/api/pharmacy/invoice?orderId=${orderId}`);
-        const data = await res.json();
-        if (data.pdfFile) {
-          window.open('/' + data.pdfFile, '_blank');
-        } else {
-           alert('PDF generation endpoint will return a file link.');
-        }
-      } catch (e) {
-        alert('Invoice download unavailable.');
-      }
+      if (!orderId) { alert('Invoice reference is missing.'); return; }
+      window.open('/api/documents/pharmacy-invoice?orderId=' + encodeURIComponent(orderId) + '&download=1', '_blank');
     };
 
     // ============ PATIENT CONSULTATIONS & BILLING CONTROLLER ============
