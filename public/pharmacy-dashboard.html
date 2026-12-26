@@ -1166,7 +1166,8 @@
     orders.forEach((o, idx) => {
       const tr = document.createElement('tr');
       const amt = (typeof o.totalAmount === 'number' && !isNaN(o.totalAmount)) ? o.totalAmount : parseFloat(o.totalAmount || 0);
-      const isPaid = (o.paymentStatus || '').toLowerCase() === 'paid';
+      const priceMissing = !(amt > 0);
+      const isPaid = !priceMissing && (o.paymentStatus || '').toLowerCase() === 'paid';
       const isDispensed = (o.orderStatus || '').toLowerCase().includes('dispensed') || (o.orderStatus || '').toLowerCase().includes('completed');
       const queuePos = idx + 1;
       const estDispense = queuePos * 6;
@@ -1177,16 +1178,17 @@
         <td><code>${o.orderId || '-'}</code></td>
         <td><b>${o.patientId || '-'}</b></td>
         <td>${o.doctorName || o.doctorId || '-'}</td>
-        <td><b style="color:var(--pharm-emerald);">₹${amt.toFixed(2)}</b></td>
-        <td><span class="status-pill ${isPaid ? 'instock' : 'lowstock'}">${isPaid ? '✓ Paid' : '⏳ Unpaid'}</span></td>
+        <td>${priceMissing ? `<span class="status-pill lowstock" title="Medicine is not in inventory or has no price">⚠️ Price Not Set</span>` : `<b style="color:var(--pharm-emerald);">₹${amt.toFixed(2)}</b>`}</td>
+        <td>${priceMissing ? `<span class="status-pill lowstock">Set Price First</span>` : `<span class="status-pill ${isPaid ? 'instock' : 'lowstock'}">${isPaid ? '✓ Paid' : '⏳ Unpaid'}</span>`}</td>
         <td><span class="status-pill ${isDispensed ? 'instock' : 'lowstock'}">${o.orderStatus || 'Prescription Received'}</span></td>
         <td><b style="color:#0284C7;">~${estDispense}m</b> <span style="font-size:0.7rem; color:#64748B;">(approx)</span></td>
         <td>
           <div style="display:flex; gap:6px;">
             <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.8rem;" onclick="openItemsModal('${o.orderId}', '${o.pharmacyToken}')">📋 Items</button>
             <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.8rem; color:var(--pharm-blue); font-weight:700;" onclick="openPharmacyInvoiceModal('${o.orderId || o.pharmacyToken}')">✏️ Edit Bill</button>
-            ${!isPaid ? `<button class="btn btn-primary" style="padding:6px 10px; font-size:0.8rem; background:var(--pharm-emerald);" onclick="openPayModal('${o.orderId}', '${o.pharmacyToken}', ${amt})">💳 Pay</button>` : ''}
-            ${!isDispensed ? `<button class="btn btn-teal" style="padding:6px 10px; font-size:0.8rem; background:#059669; color:#fff;" onclick="dispensePharmacyOrder('${o.orderId}')">💊 Complete & Dispense</button>` : ''}
+            ${priceMissing ? `<button class="btn btn-primary" style="padding:6px 10px; font-size:0.8rem; background:#D97706;" onclick="openSetPriceModal('${o.orderId}', '${o.pharmacyToken}')">🏷️ Set Price</button>` : ''}
+            ${!priceMissing && !isPaid ? `<button class="btn btn-primary" style="padding:6px 10px; font-size:0.8rem; background:var(--pharm-emerald);" onclick="openPayModal('${o.orderId}', '${o.pharmacyToken}', ${amt})">💳 Pay</button>` : ''}
+            ${!priceMissing && !isDispensed ? `<button class="btn btn-teal" style="padding:6px 10px; font-size:0.8rem; background:#059669; color:#fff;" onclick="dispensePharmacyOrder('${o.orderId}')">💊 Complete & Dispense</button>` : ''}
             <button class="btn btn-ghost" style="padding:6px 10px; font-size:0.8rem;" onclick="printPharmacyInvoiceReceipt('${o.orderId || o.pharmacyToken}')">🖨️ Receipt</button>
           </div>
         </td>
@@ -1196,6 +1198,11 @@
   }
 
   async function dispensePharmacyOrder(orderId) {
+    const ord = (allOrders || []).find(o => o.orderId === orderId);
+    if (ord && !(parseFloat(ord.totalAmount) > 0)) {
+      alert('⚠️ Price not set. Set the medicine price and collect payment before dispensing this order.');
+      return;
+    }
     try {
       const res = await fetch('/api/pharmacy/complete-order', {
         method: 'POST',
@@ -1298,10 +1305,41 @@
   let activePharmPayToken = '';
   let activePharmPayAmount = 0.0;
 
+  async function openSetPriceModal(orderId, pharmacyToken) {
+    const label = pharmacyToken || orderId;
+    const input = prompt(`Enter the total price (₹) for order ${label}.\nInclude GST. The order stays Unpaid until payment is collected.`);
+    if (input === null) return;
+    const amount = parseFloat(input);
+    if (!(amount > 0)) {
+      alert('⚠️ Enter a valid price greater than ₹0.00.');
+      return;
+    }
+    try {
+      const res = await fetch('/api/pharmacy/set-price', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId: orderId, totalAmount: amount })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast(`✅ Price set to ₹${amount.toFixed(2)} for ${label}. You can collect payment now.`);
+        await loadPharmacyOrders();
+      } else {
+        alert('❌ ' + (data.message || 'Could not set the price.'));
+      }
+    } catch (e) {
+      alert('❌ Network error while setting the price.');
+    }
+  }
+
   function openPayModal(orderId, pharmacyToken, totalAmount) {
     activePharmPayOrderId = orderId;
     activePharmPayToken = pharmacyToken || orderId;
     activePharmPayAmount = parseFloat(totalAmount) || 0;
+    if (!(activePharmPayAmount > 0)) {
+      alert('⚠️ Price not set for this order. Set the medicine price before taking payment.');
+      return;
+    }
     
     const tokenLbl = document.getElementById('pharmPayOrderIdLbl');
     if (tokenLbl) tokenLbl.textContent = activePharmPayToken;

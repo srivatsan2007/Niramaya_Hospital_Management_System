@@ -6570,12 +6570,12 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
                 <td><b>${o.pharmacyToken}</b></td>
                 <td>${o.prescriptionId}</td>
                 <td>${o.orderDate}</td>
-                <td><b>₹${o.totalAmount.toFixed(2)}</b></td>
-                <td><span class="status-pill ${o.paymentStatus === 'Paid' ? 'ok' : 'pending'}">${o.paymentStatus}</span></td>
+                <td>${(parseFloat(o.totalAmount) > 0) ? `<b>₹${o.totalAmount.toFixed(2)}</b>` : `<span class="status-pill pending">⚠️ Price Not Set</span>`}</td>
+                <td><span class="status-pill ${o.paymentStatus === 'Paid' && parseFloat(o.totalAmount) > 0 ? 'ok' : 'pending'}">${(parseFloat(o.totalAmount) > 0) ? o.paymentStatus : 'Price Pending'}</span></td>
                 <td><span class="status-pill ok" style="background:#E0F2FE; color:#075985;">${o.orderStatus}</span></td>
                 <td>
                   <div style="display:flex; gap:6px;">
-                    ${o.paymentStatus === 'Unpaid' || o.paymentStatus === 'Pending' ? `<button class="btn btn-teal btn-sm" onclick="payPharmacyOrder('${o.orderId}', ${o.totalAmount})">💳 Pay Now</button>` : ''}
+                    ${(o.paymentStatus === 'Unpaid' || o.paymentStatus === 'Pending') && parseFloat(o.totalAmount) > 0 ? `<button class="btn btn-teal btn-sm" onclick="payPharmacyOrder('${o.orderId}', ${o.totalAmount})">💳 Pay Now</button>` : ''}
                     <button class="btn btn-ghost btn-sm" onclick="downloadPharmacyInvoice('${o.orderId}')">📄 Invoice</button>
                   </div>
                 </td>
@@ -6640,6 +6640,8 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
           alert('✅ Payment Successful! Invoice Number generated.');
           loadPatientPharmacyData();
           downloadPharmacyInvoice(orderId);
+        } else {
+          alert('⚠️ ' + (data.message || 'Payment failed.'));
         }
       } catch (e) {
         alert('Payment processing error.');

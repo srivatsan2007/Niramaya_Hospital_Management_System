@@ -347,6 +347,7 @@ public class Server {
                 case "/api/pharmacy/update-status":
                 case "/api/pharmacy/complete-order":
                 case "/api/pharmacy/generate-bill":
+                case "/api/pharmacy/set-price":
                     return r.equals("pharmacy");
                 default:
                     return true;
@@ -491,6 +492,7 @@ public class Server {
         addRoute(server, "/api/pharmacy/orders", new PharmacyOrdersHandler());
         addRoute(server, "/api/pharmacy/order-items", new PharmacyOrderItemsHandler());
         addRoute(server, "/api/pharmacy/generate-bill", new PharmacyGenerateBillHandler());
+        addRoute(server, "/api/pharmacy/set-price", new PharmacySetPriceHandler());
         addRoute(server, "/api/pharmacy/pay", new PharmacyPayHandler());
         addRoute(server, "/api/pharmacy/update-status", new PharmacyUpdateStatusHandler());
         addRoute(server, "/api/pharmacy/invoice", new PharmacyInvoiceHandler());
@@ -2645,6 +2647,11 @@ public class Server {
                 String paymentStatus = data.getOrDefault("paymentStatus", "Paid").trim();
                 String paymentMethod = data.getOrDefault("paymentMethod", "UPI").trim();
                 String orderStatus = data.getOrDefault("orderStatus", "Pending").trim();
+                // A zero-value order must never be saved as Paid
+                if (totalAmount <= 0) {
+                    paymentStatus = "Unpaid";
+                    if ("Completed".equalsIgnoreCase(orderStatus) || "Paid".equalsIgnoreCase(orderStatus)) orderStatus = "Price Not Set";
+                }
                 String docId = data.getOrDefault("doctorId", "Self / Direct Order").trim();
                 String rxId = data.getOrDefault("prescriptionId", "DIRECT-BUY").trim();
                 String apptId = data.getOrDefault("appointmentId", "DIRECT").trim();
@@ -2726,10 +2733,50 @@ public class Server {
                 amount = Double.parseDouble(fields.getOrDefault("totalAmount", "0"));
             } catch (Exception ignored) {
             }
+            if (amount <= 0) {
+                send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"Enter a valid bill amount greater than zero.\"}");
+                return;
+            }
 
             pharmacyOrderDAO.updateOrderAmount(orderId, amount);
             send(exchange, 200, "application/json", String.format(
                     "{\"success\":true,\"orderId\":\"%s\",\"orderStatus\":\"Bill Generated\"}", escape(orderId)));
+        }
+    }
+
+    // POST /api/pharmacy/set-price
+    static class PharmacySetPriceHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
+                return;
+            }
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            Map<String, String> fields = parseJsonFlat(body);
+            String orderId = fields.getOrDefault("orderId", "").trim();
+            double amount = tryParseDouble(fields.getOrDefault("totalAmount", "0"), 0.0);
+            if (orderId.isEmpty()) {
+                send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"Order ID is required.\"}");
+                return;
+            }
+            if (amount <= 0) {
+                send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"Enter a valid price greater than zero.\"}");
+                return;
+            }
+            PharmacyOrder order = pharmacyOrderDAO.getOrderById(orderId);
+            if (order == null) {
+                send(exchange, 404, "application/json", "{\"success\":false,\"message\":\"Order not found.\"}");
+                return;
+            }
+            boolean ok = pharmacyOrderDAO.setOrderPrice(orderId, amount);
+            if (!ok) {
+                send(exchange, 500, "application/json", "{\"success\":false,\"message\":\"Could not save the price.\"}");
+                return;
+            }
+            send(exchange, 200, "application/json", String.format(
+                    "{\"success\":true,\"orderId\":\"%s\",\"totalAmount\":%.2f,\"paymentStatus\":\"Unpaid\",\"orderStatus\":\"Price Set\",\"message\":\"Price saved. Collect payment now.\"}",
+                    escape(order.getOrderId()), amount));
         }
     }
 
@@ -2742,6 +2789,16 @@ public class Server {
             String orderId = fields.getOrDefault("orderId", "");
             String payMethod = fields.getOrDefault("paymentMethod", "UPI");
             String txnId = fields.getOrDefault("transactionId", "TXN" + System.currentTimeMillis());
+
+            PharmacyOrder payOrder = pharmacyOrderDAO.getOrderById(orderId);
+            if (payOrder == null) {
+                send(exchange, 404, "application/json", "{\"success\":false,\"message\":\"Order not found.\"}");
+                return;
+            }
+            if (payOrder.getTotalAmount() <= 0) {
+                send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"Price not set for this order. Set the medicine price before taking payment.\"}");
+                return;
+            }
 
             if ("Pay at Counter".equalsIgnoreCase(payMethod)) {
                 pharmacyOrderDAO.updatePayment(orderId, payMethod, "", "Unpaid");
@@ -5826,8 +5883,17 @@ public class Server {
                 Map<String, String> q = parseQueryParams(exchange.getRequestURI());
                 orderId = q.get("orderId");
             }
+            PharmacyOrder before = orderId != null ? pharmacyOrderDAO.getOrderById(orderId) : null;
             boolean ok = pharmacyOrderDAO.markOrderCompleted(orderId);
-            send(exchange, 200, "application/json", String.format("{\"success\":%b,\"message\":\"%s\"}", ok, ok ? "Pharmacy order marked completed" : "Failed to update pharmacy order"));
+            String msg;
+            if (ok) {
+                msg = "Pharmacy order marked completed";
+            } else if (before != null && before.getTotalAmount() <= 0) {
+                msg = "Price not set. Set the medicine price and collect payment before dispensing this order.";
+            } else {
+                msg = "Failed to update pharmacy order";
+            }
+            send(exchange, 200, "application/json", String.format("{\"success\":%b,\"message\":\"%s\"}", ok, msg));
         }
     }
 

@@ -318,7 +318,9 @@ public class PharmacyOrderDAO {
         try (Connection conn = DBConnection.getConnection();
              PreparedStatement pstmt = conn.prepareStatement(sql)) {
             String currentPayStatus = (order != null && order.getPaymentStatus() != null) ? order.getPaymentStatus() : "Unpaid";
-            String payStatus = ("MEDICINE_DISPENSED".equalsIgnoreCase(orderStatus) || "Paid".equalsIgnoreCase(orderStatus)) ? "Paid" : currentPayStatus;
+            boolean paidTrigger = "MEDICINE_DISPENSED".equalsIgnoreCase(orderStatus) || "Paid".equalsIgnoreCase(orderStatus);
+            // Never auto-mark an order Paid when it has no price / zero total
+            String payStatus = (paidTrigger && order != null && order.getTotalAmount() > 0) ? "Paid" : currentPayStatus;
             pstmt.setString(1, orderStatus);
             pstmt.setString(2, payStatus);
             pstmt.setString(3, orderId);
@@ -328,6 +330,54 @@ public class PharmacyOrderDAO {
         } catch (Exception e) {
             System.err.println("[PharmacyOrderDAO] ERROR: Failed to persist status update for order '" + orderId + "': " + e.getMessage());
             return true;
+        }
+    }
+
+    // Save a price set by the pharmacist for an order that had no price (total 0).
+    // The order goes back to Unpaid so any old zero-rupee "Paid" mark is cleared.
+    public boolean setOrderPrice(String orderId, double totalAmount) {
+        if (orderId == null || orderId.trim().isEmpty() || totalAmount <= 0) return false;
+        PharmacyOrder order = getOrderById(orderId);
+        if (order == null) return false;
+        String nowStr = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        String sql = "UPDATE pharmacy_orders SET total_amount = ?, order_status = ?, payment_status = ?, payment_method = ?, transaction_id = ?, invoice_generated_at = ? WHERE order_id = ? OR pharmacy_token = ?";
+        try (Connection conn = DBConnection.getConnection()) {
+            try (PreparedStatement pstmt = conn.prepareStatement(sql)) {
+                pstmt.setDouble(1, totalAmount);
+                pstmt.setString(2, "Price Set");
+                pstmt.setString(3, "Unpaid");
+                pstmt.setString(4, "");
+                pstmt.setString(5, "");
+                pstmt.setString(6, nowStr);
+                pstmt.setString(7, order.getOrderId());
+                pstmt.setString(8, order.getOrderId());
+                int rows = pstmt.executeUpdate();
+                if (rows <= 0) return false;
+            }
+
+            // Give the unpriced line items a share of the total so the Items view matches the bill
+            List<PharmacyOrderItem> items = getOrderItems(order.getOrderId());
+            List<PharmacyOrderItem> zeroItems = new ArrayList<>();
+            for (PharmacyOrderItem it : items) {
+                if (it.getSubtotal() <= 0) zeroItems.add(it);
+            }
+            if (!zeroItems.isEmpty()) {
+                double share = totalAmount / zeroItems.size();
+                String sqlItem = "UPDATE pharmacy_order_items SET unit_price = ?, subtotal = ? WHERE item_id = ?";
+                try (PreparedStatement ps = conn.prepareStatement(sqlItem)) {
+                    for (PharmacyOrderItem it : zeroItems) {
+                        int qty = it.getQuantity() > 0 ? it.getQuantity() : 1;
+                        ps.setDouble(1, share / qty);
+                        ps.setDouble(2, share);
+                        ps.setString(3, it.getItemId());
+                        ps.executeUpdate();
+                    }
+                } catch (Exception ignored) {}
+            }
+            return true;
+        } catch (Exception e) {
+            System.err.println("[PharmacyOrderDAO] ERROR: Failed to set price for order '" + orderId + "': " + e.getMessage());
+            return false;
         }
     }
 
@@ -427,6 +477,9 @@ public class PharmacyOrderDAO {
         if (orderId == null || orderId.trim().isEmpty()) return false;
         PharmacyOrder order = getOrderById(orderId);
         if (order == null) return false;
+
+        // An order without a price must not be dispensed or marked Paid
+        if (order.getTotalAmount() <= 0) return false;
 
         // Check if already dispensed to prevent duplicate deduction
         String curStatus = order.getOrderStatus();
