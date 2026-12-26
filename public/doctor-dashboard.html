@@ -1311,6 +1311,18 @@
               
               <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:20px;">
                 <div>
+                  <label style="font-size:0.75rem; color:var(--ink-soft); font-weight:700;">FULL NAME</label>
+                  <input type="text" id="profNameInput" class="form-control" placeholder="Doctor full name">
+                </div>
+                <div>
+                  <label style="font-size:0.75rem; color:var(--ink-soft); font-weight:700;">GENDER</label>
+                  <select id="profGenderInput" class="form-control">
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+                <div>
                   <label style="font-size:0.75rem; color:var(--ink-soft); font-weight:700;">EMPLOYEE CODE (COMMON ID)</label>
                   <input type="text" id="profEmpCodeInput" class="form-control" value="EMP-000001" readonly style="background:#F1F5F9; font-weight:800; color:var(--primary);">
                 </div>
@@ -1458,14 +1470,32 @@
           <h3 class="panel-title" style="margin-bottom:16px;">⚙️ Account Settings & Security</h3>
           <div style="max-width:400px;">
             <div class="form-group">
+              <label>Full Name</label>
+              <input type="text" id="setDocName" class="form-control" placeholder="Doctor full name">
+            </div>
+            <div class="form-group">
+              <label>Gender</label>
+              <select id="setDocGender" class="form-control">
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Mobile Number</label>
+              <input type="text" id="setDocPhone" class="form-control" placeholder="+91 98765 43210">
+            </div>
+            <button class="btn btn-primary" onclick="saveDoctorSettings()" style="margin-bottom:22px;">💾 Save Profile Details</button>
+            <hr style="border:none; border-top:1px solid var(--line); margin:18px 0;">
+            <div class="form-group">
               <label>Current Password</label>
-              <input type="password" class="form-control">
+              <input type="password" id="docCurrentPass" class="form-control">
             </div>
             <div class="form-group">
               <label>New Password</label>
-              <input type="password" class="form-control">
+              <input type="password" id="docNewPass" class="form-control">
             </div>
-            <button class="btn btn-primary" onclick="showToast('✅ Password Updated Successfully!')">Update Password</button>
+            <button class="btn btn-primary" onclick="updateDoctorPassword()">Update Password</button>
           </div>
         </div>
       </section>
@@ -1697,6 +1727,38 @@
           }
         }
       }).catch(e => console.warn('Could not sync live doctor from DB:', e));
+
+    function applyDoctorAccountUI(data) {
+      if (data.name) docProfile.name = data.name;
+      if (data.phone) docProfile.phone = data.phone;
+      if (data.gender) docProfile.gender = data.gender;
+      if (data.email) docProfile.email = data.email;
+      const setVal = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined && val !== null) el.value = val; };
+      setVal('profNameInput', docProfile.name || '');
+      setVal('profGenderInput', docProfile.gender || 'Male');
+      setVal('profPhoneInput', docProfile.phone || '');
+      setVal('setDocName', docProfile.name || '');
+      setVal('setDocGender', docProfile.gender || 'Male');
+      setVal('setDocPhone', docProfile.phone || '');
+      const sideName = document.getElementById('sideDocName');
+      if (sideName) sideName.textContent = docProfile.name || 'Dr. Medical Officer';
+      const topGreet = document.getElementById('topGreeting');
+      if (topGreet) topGreet.textContent = `Welcome, ${docProfile.name || 'Doctor'}`;
+      const pName = document.getElementById('profName');
+      if (pName) pName.textContent = docProfile.name || 'Doctor';
+      const clean = (docProfile.name || 'Doctor').replace(/^dr\.\s*/i, '').split(' ').filter(Boolean).map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'DR';
+      const sideAv = document.getElementById('sideDocAvatar');
+      if (sideAv) sideAv.textContent = clean;
+      const bigAv = document.getElementById('profileAvatarBig');
+      if (bigAv) bigAv.textContent = clean;
+      try { localStorage.setItem(docProfileKey, JSON.stringify(docProfile)); } catch (e) {}
+    }
+
+    // The database account record is the only source for saved doctor profile data.
+    fetch('/api/account/settings', { headers: { 'X-Niramaya-Portal': 'doctor' } })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => { if (data && data.success) applyDoctorAccountUI(data); })
+      .catch(() => {});
 
     const initials = (docProfile.name || 'Doctor').replace(/^dr\.\s*/i, '').split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase() || 'DR';
     const sideDocAvatarEl = document.getElementById('sideDocAvatar');
@@ -2938,12 +3000,69 @@
       addMedicineRow();
     }
 
-    function saveProfileChanges() {
-      docProfile.fee = document.getElementById('profFeeInput').value;
-      docProfile.phone = document.getElementById('profPhoneInput').value;
-      localStorage.setItem(docProfileKey, JSON.stringify(docProfile));
+    async function saveProfileChanges() {
+      const newName = (document.getElementById('profNameInput')?.value || docProfile.name || '').trim();
+      const newGender = document.getElementById('profGenderInput')?.value || docProfile.gender || '';
+      const newPhone = (document.getElementById('profPhoneInput')?.value || docProfile.phone || '').trim();
+      if (!newName) { showToast('⚠️ Please enter your full name.'); return; }
+      try {
+        const res = await fetch('/api/account/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Niramaya-Portal': 'doctor' },
+          body: JSON.stringify({ name: newName, gender: newGender, phone: newPhone })
+        });
+        const data = await res.json();
+        if (!data || !data.success) { showToast('⚠️ ' + ((data && data.message) || 'Could not save profile')); return; }
+        docProfile.fee = document.getElementById('profFeeInput')?.value || docProfile.fee;
+        applyDoctorAccountUI(data);
+      } catch (e) {
+        showToast('⚠️ Could not save profile. Please try again.');
+        return;
+      }
       syncRegistry();
-      showToast('✅ Profile Updated & Synced to Patient Portal!');
+      showToast('✅ Profile saved to database & Synced to Patient Portal!');
+    }
+
+    async function saveDoctorSettings() {
+      const newName = (document.getElementById('setDocName')?.value || '').trim();
+      const newGender = document.getElementById('setDocGender')?.value || '';
+      const newPhone = (document.getElementById('setDocPhone')?.value || '').trim();
+      if (!newName) { showToast('⚠️ Please enter your full name.'); return; }
+      try {
+        const res = await fetch('/api/account/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Niramaya-Portal': 'doctor' },
+          body: JSON.stringify({ name: newName, gender: newGender, phone: newPhone })
+        });
+        const data = await res.json();
+        if (!data || !data.success) { showToast('⚠️ ' + ((data && data.message) || 'Could not save settings')); return; }
+        applyDoctorAccountUI(data);
+        syncRegistry();
+        showToast('✅ Account settings saved to database.');
+      } catch (e) {
+        showToast('⚠️ Could not save settings. Please try again.');
+      }
+    }
+
+    async function updateDoctorPassword() {
+      const cur = document.getElementById('docCurrentPass')?.value || '';
+      const nw = document.getElementById('docNewPass')?.value || '';
+      if (!cur) { showToast('⚠️ Please enter your current password.'); return; }
+      if (nw.length < 6) { showToast('⚠️ New password must be at least 6 characters.'); return; }
+      try {
+        const res = await fetch('/api/account/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Niramaya-Portal': 'doctor' },
+          body: JSON.stringify({ currentPassword: cur, newPassword: nw })
+        });
+        const data = await res.json();
+        if (!data || !data.success) { showToast('⚠️ ' + ((data && data.message) || 'Could not update password')); return; }
+        document.getElementById('docCurrentPass').value = '';
+        document.getElementById('docNewPass').value = '';
+        showToast('✅ Password updated successfully!');
+      } catch (e) {
+        showToast('⚠️ Could not update password. Please try again.');
+      }
     }
 
     function handleLogout() {

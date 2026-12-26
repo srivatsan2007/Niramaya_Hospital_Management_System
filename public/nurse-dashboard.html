@@ -694,6 +694,15 @@
                 style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #CBD5E1;" required>
             </div>
             <div style="margin-bottom: 14px;">
+              <label style="display: block; font-weight: 700; font-size: 0.88rem; margin-bottom: 6px;">Gender</label>
+              <select id="profGender"
+                style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #CBD5E1;">
+                <option value="Female">Female</option>
+                <option value="Male">Male</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div style="margin-bottom: 14px;">
               <label style="display: block; font-weight: 700; font-size: 0.88rem; margin-bottom: 6px;">Phone
                 Number</label>
               <input type="text" id="profPhone"
@@ -710,11 +719,17 @@
               <input type="text" id="profShift"
                 style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #CBD5E1;" required>
             </div>
+            <div style="margin-bottom: 14px;">
+              <label style="display: block; font-weight: 700; font-size: 0.88rem; margin-bottom: 6px;">Current
+                Password (only to change password)</label>
+              <input type="password" id="profCurrentPass" placeholder="Enter current password"
+                style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #CBD5E1;">
+            </div>
             <div style="margin-bottom: 18px;">
-              <label style="display: block; font-weight: 700; font-size: 0.88rem; margin-bottom: 6px;">Account
-                Password</label>
-              <input type="password" id="profPass"
-                style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #CBD5E1;" required>
+              <label style="display: block; font-weight: 700; font-size: 0.88rem; margin-bottom: 6px;">New
+                Password (leave blank to keep current)</label>
+              <input type="password" id="profPass" placeholder="Min. 6 characters"
+                style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #CBD5E1;">
             </div>
             <button type="submit" class="btn-nurse">💾 Save Profile Updates</button>
           </form>
@@ -1493,10 +1508,11 @@
           window.currentNurseProfile = prof;
           document.getElementById('lblNurseHeaderName').textContent = '👩‍⚕️ ' + prof.name + ' (' + prof.nurseId + ')';
           document.getElementById('lblNurseHeaderSub').textContent = prof.department + ' | Shift: ' + prof.shift;
-          document.getElementById('profName').value = prof.name;
-          document.getElementById('profPhone').value = prof.phone;
-          document.getElementById('profDept').value = prof.department;
-          document.getElementById('profShift').value = prof.shift;
+          document.getElementById('profName').value = prof.name || '';
+          document.getElementById('profGender').value = prof.gender || 'Female';
+          document.getElementById('profPhone').value = prof.phone || '';
+          document.getElementById('profDept').value = prof.department || '';
+          document.getElementById('profShift').value = prof.shift || '';
 
           // Patients (Today's Work & Completed Tasks)
           const [ptRes, compRes] = await Promise.all([
@@ -1864,18 +1880,40 @@
 
       async function saveProfile(e) {
         e.preventDefault();
-        await fetch('/api/nurse/profile', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: document.getElementById('profName').value,
-            phone: document.getElementById('profPhone').value,
-            department: document.getElementById('profDept').value,
-            shift: document.getElementById('profShift').value
-          })
-        });
-        refreshNurseData();
-        alert('Profile saved!');
+        const payload = {
+          name: document.getElementById('profName').value.trim(),
+          gender: document.getElementById('profGender').value,
+          phone: document.getElementById('profPhone').value.trim(),
+          department: document.getElementById('profDept').value.trim(),
+          shift: document.getElementById('profShift').value.trim()
+        };
+        const curPass = document.getElementById('profCurrentPass').value;
+        const newPass = document.getElementById('profPass').value;
+        if (newPass) {
+          if (!curPass) { alert('Please enter your current password to set a new password.'); return; }
+          if (newPass.length < 6) { alert('New password must be at least 6 characters.'); return; }
+          payload.currentPassword = curPass;
+          payload.newPassword = newPass;
+        }
+        try {
+          const res = await fetch('/api/account/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Niramaya-Portal': 'nurse' },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          if (!data || !data.success) {
+            alert((data && data.message) || 'Could not save profile.');
+            return;
+          }
+          document.getElementById('profCurrentPass').value = '';
+          document.getElementById('profPass').value = '';
+          try { sessionStorage.setItem('niramaya_name', data.name || payload.name); } catch (err) {}
+          await refreshNurseData();
+          alert('Profile saved to database!');
+        } catch (err) {
+          alert('Could not save profile. Please try again.');
+        }
       }
 
       function logout() {

@@ -1084,6 +1084,16 @@
     loadInventoryTable();
     loadPharmOnlineDoctors();
     loadPharmacyNotifications();
+    fetch('/api/account/settings', { headers: { 'X-Niramaya-Portal': 'pharmacy' } })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (!d || !d.success) return;
+        const sn = document.getElementById('staffName');
+        if (sn && d.name) sn.textContent = d.name;
+        const se = document.getElementById('staffEmpCode');
+        if (se && d.userId) se.textContent = d.userId;
+        try { if (d.name) sessionStorage.setItem('niramaya_name', d.name); } catch (e) {}
+      }).catch(() => {});
     renderPharmacyInvoicesTable();
     setInterval(loadPharmOnlineDoctors, 5000);
     setInterval(loadPharmacyNotifications, 8000);

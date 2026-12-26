@@ -198,6 +198,7 @@ public class DBConnection {
             try (Connection alterConn = getConnection();
                  Statement alterStmt = alterConn.createStatement()) {
                 try { alterStmt.execute("ALTER TABLE patient_vitals ADD COLUMN nurse_notes TEXT"); } catch (Exception ignored) {}
+                try { alterStmt.execute("ALTER TABLE staff ADD COLUMN gender VARCHAR(10)"); } catch (Exception ignored) {}
             } catch (Exception ignored) {}
         } catch (Exception e) {
             System.err.println("[SQL Exception] DB Connection Init Warning: " + e.getMessage());

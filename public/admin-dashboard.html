@@ -2681,6 +2681,13 @@
 
   <!-- JAVASCRIPT LOGIC -->
   <script>
+    function escapeHtml(v) {
+      return String(v == null ? '' : v)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+    function escapeHTML(v) { return escapeHtml(v); }
+
     // Global state collections attached to window
     window.allSurgeriesData = [];
     window.allBirthsData = [];

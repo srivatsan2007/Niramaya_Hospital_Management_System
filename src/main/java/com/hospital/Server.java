@@ -517,6 +517,7 @@ public class Server {
         addRoute(server, "/api/admin/global-search", new AdminGlobalSearchHandler());
         addRoute(server, "/api/admin/staff", new AdminStaffHandler());
         addRoute(server, "/api/staff/profile", new StaffProfileHandler());
+        addRoute(server, "/api/account/settings", new AccountSettingsHandler());
         addRoute(server, "/api/admin/departments", new AdminDepartmentsHandler());
         addRoute(server, "/api/admin/settings", new AdminSettingsHandler());
         addRoute(server, "/api/admin/notifications", new AdminNotificationsHandler());
@@ -3794,7 +3795,8 @@ public class Server {
     private static Map<String, String> parseJsonFlat(String json) {
         Map<String, String> map = new HashMap<>();
         json = json.trim();
-        if (json.startsWith("{"))
+        boolean jsonBody = json.startsWith("{");
+        if (jsonBody)
             json = json.substring(1);
         if (json.endsWith("}"))
             json = json.substring(0, json.length() - 1);
@@ -3803,9 +3805,11 @@ public class Server {
             if (kv.length == 2) {
                 String key = stripQuotes(kv[0].trim());
                 String val = stripQuotes(kv[1].trim());
-                try {
-                    val = URLDecoder.decode(val, StandardCharsets.UTF_8.name());
-                } catch (Exception ignored) {
+                if (!jsonBody) {
+                    try {
+                        val = URLDecoder.decode(val, StandardCharsets.UTF_8.name());
+                    } catch (Exception ignored) {
+                    }
                 }
                 map.put(key, val);
             }
@@ -4060,6 +4064,332 @@ public class Server {
 
             send(exchange, 200, "application/json", json);
         }
+    }
+
+    // GET & POST /api/account/settings - read and save the signed-in user's own profile and password
+    static class AccountSettingsHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            SessionInfo s = getSession(exchange);
+            if (s == null) {
+                send(exchange, 401, "application/json", "{\"success\":false,\"authRequired\":true,\"message\":\"Please sign in to continue.\"}");
+                return;
+            }
+            String method = exchange.getRequestMethod();
+            if ("GET".equalsIgnoreCase(method)) {
+                Map<String, String> p = loadAccountProfile(s);
+                send(exchange, 200, "application/json", buildAccountProfileJson(p, true, "Loaded"));
+            } else if ("POST".equalsIgnoreCase(method)) {
+                String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                Map<String, String> data = parseJsonFlat(body);
+                String error = saveAccountProfile(s, data);
+                if (error != null) {
+                    send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"" + escape(error) + "\"}");
+                    return;
+                }
+                send(exchange, 200, "application/json", buildAccountProfileJson(loadAccountProfile(s), true, "Profile updated successfully."));
+            } else {
+                send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
+            }
+        }
+    }
+
+    private static void setAccountField(Map<String, String> map, String key, String value) {
+        if (value != null && !value.trim().isEmpty()) map.put(key, value.trim());
+    }
+
+    private static Map<String, String> loadAccountProfile(SessionInfo s) {
+        Map<String, String> p = new LinkedHashMap<>();
+        String role = normalizeRoleName(s.role);
+        String email = s.email == null ? "" : s.email.trim();
+        String uid = s.userId == null ? "" : s.userId.trim();
+        p.put("role", role);
+        p.put("email", email);
+        p.put("userId", uid);
+        p.put("name", s.name == null ? "" : s.name);
+        p.put("phone", "");
+        p.put("gender", "");
+        p.put("age", "");
+        p.put("bloodGroup", "");
+        p.put("department", "");
+        p.put("shift", "");
+        try (Connection conn = DBConnection.getConnection()) {
+            if ("patient".equals(role)) {
+                try (PreparedStatement ps = conn.prepareStatement("SELECT * FROM patients WHERE LOWER(email)=LOWER(?) OR patient_id=?")) {
+                    ps.setString(1, email); ps.setString(2, uid);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            setAccountField(p, "name", rs.getString("name"));
+                            setAccountField(p, "phone", rs.getString("phone"));
+                            setAccountField(p, "gender", rs.getString("gender"));
+                            setAccountField(p, "age", rs.getString("age"));
+                            setAccountField(p, "bloodGroup", rs.getString("blood_group"));
+                        }
+                    }
+                }
+            } else if ("doctor".equals(role)) {
+                try (PreparedStatement ps = conn.prepareStatement("SELECT * FROM doctors WHERE LOWER(email)=LOWER(?) OR doctor_id=?")) {
+                    ps.setString(1, email); ps.setString(2, uid);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            setAccountField(p, "name", rs.getString("name"));
+                            setAccountField(p, "phone", rs.getString("phone"));
+                            setAccountField(p, "gender", rs.getString("gender"));
+                            setAccountField(p, "age", rs.getString("age"));
+                        }
+                    }
+                }
+            } else if ("nurse".equals(role)) {
+                try (PreparedStatement ps = conn.prepareStatement("SELECT * FROM nurses WHERE LOWER(email)=LOWER(?) OR nurse_id=?")) {
+                    ps.setString(1, email); ps.setString(2, uid);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            setAccountField(p, "name", rs.getString("name"));
+                            setAccountField(p, "phone", rs.getString("phone"));
+                            setAccountField(p, "gender", rs.getString("gender"));
+                            setAccountField(p, "department", rs.getString("department"));
+                            setAccountField(p, "shift", rs.getString("shift"));
+                        }
+                    }
+                }
+            } else if ("pharmacy".equals(role)) {
+                try (PreparedStatement ps = conn.prepareStatement("SELECT * FROM pharmacy_staff WHERE LOWER(email)=LOWER(?) OR staff_id=?")) {
+                    ps.setString(1, email); ps.setString(2, uid);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            setAccountField(p, "name", rs.getString("name"));
+                            setAccountField(p, "phone", rs.getString("phone"));
+                            setAccountField(p, "gender", rs.getString("gender"));
+                            setAccountField(p, "age", rs.getString("age"));
+                        }
+                    }
+                }
+            } else if ("technician".equals(role)) {
+                try (PreparedStatement ps = conn.prepareStatement("SELECT * FROM lab_technicians WHERE LOWER(email)=LOWER(?) OR technician_id=?")) {
+                    ps.setString(1, email); ps.setString(2, uid);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            setAccountField(p, "name", rs.getString("name"));
+                            setAccountField(p, "phone", rs.getString("phone"));
+                            setAccountField(p, "gender", rs.getString("gender"));
+                            setAccountField(p, "age", rs.getString("age"));
+                        }
+                    }
+                }
+            } else {
+                try (PreparedStatement ps = conn.prepareStatement("SELECT * FROM staff WHERE LOWER(email)=LOWER(?) OR employee_code=?")) {
+                    ps.setString(1, email); ps.setString(2, uid);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        if (rs.next()) {
+                            setAccountField(p, "name", rs.getString("full_name"));
+                            setAccountField(p, "phone", rs.getString("mobile"));
+                            try { setAccountField(p, "gender", rs.getString("gender")); } catch (Exception ignored) {}
+                            setAccountField(p, "department", rs.getString("department"));
+                        }
+                    }
+                }
+            }
+            // The users table is the shared login identity, so keep name and phone in sync with it.
+            try (PreparedStatement ps = conn.prepareStatement("SELECT name, phone FROM users WHERE LOWER(email)=LOWER(?)")) {
+                ps.setString(1, email);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        setAccountField(p, "name", rs.getString("name"));
+                        setAccountField(p, "phone", rs.getString("phone"));
+                    }
+                }
+            }
+        } catch (Exception e) {
+            System.err.println("AccountSettings load error: " + e.getMessage());
+        }
+        return p;
+    }
+
+    private static void addAccountSet(List<String> sets, List<Object> vals, String column, String value) {
+        if (value != null && !value.trim().isEmpty()) {
+            sets.add(column + "=?");
+            vals.add(value.trim());
+        }
+    }
+
+    private static int executeAccountUpdate(Connection conn, String sql, List<Object> vals, String email, String uid) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            int idx = 1;
+            for (Object v : vals) ps.setObject(idx++, v);
+            ps.setString(idx++, email);
+            ps.setString(idx, uid);
+            return ps.executeUpdate();
+        }
+    }
+
+    private static String loadStoredAccountPassword(Connection conn, String role, String email, String uid) {
+        String sql;
+        if ("patient".equals(role)) {
+            sql = "SELECT password FROM users WHERE LOWER(email)=LOWER(?)";
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, email);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) return rs.getString(1) == null ? "" : rs.getString(1);
+                }
+            } catch (Exception ignored) {}
+            return "";
+        } else if ("doctor".equals(role)) {
+            sql = "SELECT password FROM doctors WHERE LOWER(email)=LOWER(?) OR doctor_id=?";
+        } else if ("nurse".equals(role)) {
+            sql = "SELECT password FROM nurses WHERE LOWER(email)=LOWER(?) OR nurse_id=?";
+        } else if ("pharmacy".equals(role)) {
+            sql = "SELECT password FROM pharmacy_staff WHERE LOWER(email)=LOWER(?) OR staff_id=?";
+        } else if ("technician".equals(role)) {
+            sql = "SELECT password FROM lab_technicians WHERE LOWER(email)=LOWER(?) OR technician_id=?";
+        } else {
+            sql = "SELECT password FROM staff WHERE LOWER(email)=LOWER(?) OR employee_code=?";
+        }
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, email); ps.setString(2, uid);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    String p = rs.getString(1);
+                    if (p != null && !p.isEmpty()) return p;
+                }
+            }
+        } catch (Exception ignored) {}
+        try (PreparedStatement ps = conn.prepareStatement("SELECT password FROM users WHERE LOWER(email)=LOWER(?)")) {
+            ps.setString(1, email);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return rs.getString(1) == null ? "" : rs.getString(1);
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    private static String saveAccountProfile(SessionInfo s, Map<String, String> data) {
+        String role = normalizeRoleName(s.role);
+        String email = s.email == null ? "" : s.email.trim();
+        String uid = s.userId == null ? "" : s.userId.trim();
+        String name = data.getOrDefault("name", data.getOrDefault("fullName", "")).trim();
+        String phone = data.getOrDefault("phone", data.getOrDefault("mobile", "")).trim();
+        String gender = data.getOrDefault("gender", "").trim();
+        String age = data.getOrDefault("age", "").trim();
+        String blood = data.getOrDefault("bloodGroup", data.getOrDefault("blood", "")).trim();
+        String dept = data.getOrDefault("department", data.getOrDefault("dept", "")).trim();
+        String shift = data.getOrDefault("shift", "").trim();
+        String currentPassword = data.getOrDefault("currentPassword", data.getOrDefault("currentPass", ""));
+        String newPassword = data.getOrDefault("newPassword", data.getOrDefault("newPass", ""));
+        String newHash = null;
+        if (newPassword != null && !newPassword.isEmpty() && newPassword.length() < 6) {
+            return "New password must be at least 6 characters.";
+        }
+        try (Connection conn = DBConnection.getConnection()) {
+            if (newPassword != null && !newPassword.isEmpty()) {
+                String stored = loadStoredAccountPassword(conn, role, email, uid);
+                if (!PasswordUtil.verify(currentPassword, stored)) {
+                    return "Current password is incorrect.";
+                }
+                newHash = PasswordUtil.hash(newPassword);
+            }
+            String nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+            List<String> sets = new ArrayList<>();
+            List<Object> vals = new ArrayList<>();
+            String table = null;
+            if ("patient".equals(role)) {
+                table = "patients";
+                addAccountSet(sets, vals, "name", name);
+                addAccountSet(sets, vals, "phone", phone);
+                addAccountSet(sets, vals, "gender", gender);
+                if (!age.isEmpty()) { sets.add("age=?"); vals.add(tryParseInt(age, 0)); }
+                addAccountSet(sets, vals, "blood_group", blood);
+            } else if ("doctor".equals(role)) {
+                table = "doctors";
+                addAccountSet(sets, vals, "name", name);
+                addAccountSet(sets, vals, "doctor_name", name);
+                addAccountSet(sets, vals, "phone", phone);
+                addAccountSet(sets, vals, "phone_number", phone);
+                addAccountSet(sets, vals, "gender", gender);
+                if (!age.isEmpty()) { sets.add("age=?"); vals.add(tryParseInt(age, 0)); }
+            } else if ("nurse".equals(role)) {
+                table = "nurses";
+                addAccountSet(sets, vals, "name", name);
+                addAccountSet(sets, vals, "full_name", name);
+                addAccountSet(sets, vals, "gender", gender);
+                addAccountSet(sets, vals, "phone", phone);
+                addAccountSet(sets, vals, "phone_number", phone);
+                addAccountSet(sets, vals, "department", dept);
+                addAccountSet(sets, vals, "shift", shift);
+                sets.add("updated_at=?"); vals.add(nowStr);
+            } else if ("pharmacy".equals(role)) {
+                table = "pharmacy_staff";
+                addAccountSet(sets, vals, "name", name);
+                addAccountSet(sets, vals, "phone", phone);
+                addAccountSet(sets, vals, "gender", gender);
+                if (!age.isEmpty()) { sets.add("age=?"); vals.add(tryParseInt(age, 0)); }
+            } else if ("technician".equals(role)) {
+                table = "lab_technicians";
+                addAccountSet(sets, vals, "name", name);
+                addAccountSet(sets, vals, "phone", phone);
+                addAccountSet(sets, vals, "gender", gender);
+                if (!age.isEmpty()) { sets.add("age=?"); vals.add(tryParseInt(age, 0)); }
+            } else {
+                table = "staff";
+                addAccountSet(sets, vals, "full_name", name);
+                addAccountSet(sets, vals, "mobile", phone);
+                addAccountSet(sets, vals, "gender", gender);
+                addAccountSet(sets, vals, "department", dept);
+                sets.add("updated_at=?"); vals.add(nowStr);
+            }
+            if (newHash != null && !"patient".equals(role)) {
+                sets.add("password=?");
+                vals.add(newHash);
+            }
+            if (!sets.isEmpty()) {
+                String where;
+                if ("patient".equals(role)) where = " WHERE LOWER(email)=LOWER(?) OR patient_id=?";
+                else if ("doctor".equals(role)) where = " WHERE LOWER(email)=LOWER(?) OR doctor_id=?";
+                else if ("nurse".equals(role)) where = " WHERE LOWER(email)=LOWER(?) OR nurse_id=?";
+                else if ("pharmacy".equals(role)) where = " WHERE LOWER(email)=LOWER(?) OR staff_id=?";
+                else if ("technician".equals(role)) where = " WHERE LOWER(email)=LOWER(?) OR technician_id=?";
+                else where = " WHERE LOWER(email)=LOWER(?) OR employee_code=?";
+                executeAccountUpdate(conn, "UPDATE " + table + " SET " + String.join(", ", sets) + where, vals, email, uid);
+            }
+
+            // Keep the shared users table in sync for login and password changes
+            List<String> uSets = new ArrayList<>();
+            List<Object> uVals = new ArrayList<>();
+            addAccountSet(uSets, uVals, "name", name);
+            addAccountSet(uSets, uVals, "phone", phone);
+            if (newHash != null) { uSets.add("password=?"); uVals.add(newHash); }
+            if (!uSets.isEmpty()) {
+                int uCount = executeAccountUpdate(conn, "UPDATE users SET " + String.join(", ", uSets) + " WHERE LOWER(email)=LOWER(?) OR email=?", uVals, email, email);
+                if (uCount == 0 && "patient".equals(role) && newHash != null) {
+                    try (PreparedStatement ins = conn.prepareStatement(
+                            "INSERT INTO users (email, password, role, name, phone) VALUES (?, ?, 'patient', ?, ?) ON CONFLICT (email) DO UPDATE SET password = EXCLUDED.password, name = EXCLUDED.name, phone = EXCLUDED.phone")) {
+                        ins.setString(1, email);
+                        ins.setString(2, newHash);
+                        ins.setString(3, name);
+                        ins.setString(4, phone);
+                        ins.executeUpdate();
+                    } catch (Exception ignored) {}
+                }
+            }
+        } catch (Exception e) {
+            System.err.println("AccountSettings save error: " + e.getMessage());
+            return "Could not save profile. Please try again.";
+        }
+        if (!name.isEmpty()) {
+            for (Map.Entry<String, SessionInfo> e : SESSIONS.entrySet()) {
+                if (e.getValue() == s) {
+                    e.setValue(new SessionInfo(s.email, s.role, name, s.userId));
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String buildAccountProfileJson(Map<String, String> p, boolean success, String message) {
+        return String.format(
+                "{\"success\":%b,\"message\":\"%s\",\"name\":\"%s\",\"email\":\"%s\",\"phone\":\"%s\",\"gender\":\"%s\",\"age\":\"%s\",\"bloodGroup\":\"%s\",\"department\":\"%s\",\"shift\":\"%s\",\"role\":\"%s\",\"userId\":\"%s\"}",
+                success, escape(message), escape(p.get("name")), escape(p.get("email")), escape(p.get("phone")),
+                escape(p.get("gender")), escape(p.get("age")), escape(p.get("bloodGroup")),
+                escape(p.get("department")), escape(p.get("shift")), escape(p.get("role")), escape(p.get("userId")));
     }
 
     static class AdminDepartmentsHandler implements HttpHandler {

@@ -2501,6 +2501,38 @@
     }).catch(function () {});
   })();
 
+  // The database profile is the only source for saved personal details.
+  (function syncAccountSettingsFromServer() {
+    fetch('/api/account/settings', { headers: { 'X-Niramaya-Portal': 'patient' } })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (data) {
+        if (!data || !data.success) return;
+        if (data.name) savedName = data.name;
+        if (data.email) savedEmail = data.email;
+        if (data.phone) savedPhone = data.phone;
+        if (data.gender) savedGender = data.gender;
+        if (data.age) savedAge = String(data.age);
+        if (data.bloodGroup) savedBlood = data.bloodGroup;
+        if (data.userId) savedPatientId = data.userId;
+        currentUserProfile = {
+          email: savedEmail, name: savedName, role: role, age: savedAge, gender: savedGender,
+          blood: savedBlood, weight: savedWeight, height: savedHeight, phone: savedPhone,
+          patientId: savedPatientId, isNewUser: currentUserProfile.isNewUser
+        };
+        try { localStorage.setItem(userProfileKey, JSON.stringify(currentUserProfile)); } catch (e) {}
+        try {
+          sessionStorage.setItem('niramaya_name', savedName);
+          sessionStorage.setItem('niramaya_age', savedAge);
+          sessionStorage.setItem('niramaya_gender', savedGender);
+          sessionStorage.setItem('niramaya_phone', savedPhone);
+          sessionStorage.setItem('niramaya_blood', savedBlood);
+        } catch (e) {}
+        try { updateHeaderUI(); } catch (e) {}
+        try { updateProfileUI(); } catch (e) {}
+      })
+      .catch(function () {});
+  })();
+
   // Role-based sidebar menu protection (Only show Doctor links if logged in as Doctor)
   const isDoctorUser = role.toLowerCase() === 'doctor' || savedEmail.endsWith('@doctor.in');
   const navDoctorConsole = document.getElementById('navDoctorConsole');
@@ -3251,7 +3283,7 @@ ${adviceStr}
   });
 
   // ============ PERSONAL DETAILS FORM & ID CARD UPDATES ============
-  document.getElementById('formPersonalDetails').addEventListener('submit', (e) => {
+  document.getElementById('formPersonalDetails').addEventListener('submit', async (e) => {
     e.preventDefault();
     const newName = document.getElementById('inputProfileName').value.trim();
     const newPhone = document.getElementById('inputProfilePhone').value.trim();
@@ -3264,11 +3296,26 @@ ${adviceStr}
       return;
     }
 
-    savedName = newName;
-    savedPhone = newPhone;
-    savedAge = newAge;
-    savedGender = newGender;
-    savedBlood = newBlood;
+    try {
+      const res = await fetch('/api/account/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Niramaya-Portal': 'patient' },
+        body: JSON.stringify({ name: newName, phone: newPhone, age: newAge, gender: newGender, bloodGroup: newBlood })
+      });
+      const data = await res.json();
+      if (!data || !data.success) {
+        showToast('⚠️ ' + ((data && data.message) || 'Could not save profile'));
+        return;
+      }
+      if (data.name) savedName = data.name;
+      if (data.phone) savedPhone = data.phone;
+      if (data.age) savedAge = String(data.age);
+      if (data.gender) savedGender = data.gender;
+      if (data.bloodGroup) savedBlood = data.bloodGroup;
+    } catch (err) {
+      showToast('⚠️ Could not save profile. Please try again.');
+      return;
+    }
 
     currentUserProfile.name = savedName;
     currentUserProfile.phone = savedPhone;
@@ -3280,6 +3327,7 @@ ${adviceStr}
     sessionStorage.setItem('niramaya_name', savedName);
     sessionStorage.setItem('niramaya_age', savedAge);
     sessionStorage.setItem('niramaya_gender', savedGender);
+    sessionStorage.setItem('niramaya_phone', savedPhone);
     sessionStorage.setItem('niramaya_blood', savedBlood);
 
     updateHeaderUI();
@@ -3288,7 +3336,7 @@ ${adviceStr}
     if (!isPhoneVerified) {
       openOtpModal();
     } else {
-      showToast('✓ Profile saved & Patient ID Card updated!');
+      showToast('✓ Profile saved to database & Patient ID Card updated!');
     }
   });
 
@@ -3491,7 +3539,7 @@ BARCODE SYMBOL    : ||| | |||| | ||| |||| ${savedPatientId}
   });
 
   // ============ PASSWORD CHANGE FORM ============
-  document.getElementById('formPasswordChange').addEventListener('submit', (e) => {
+  document.getElementById('formPasswordChange').addEventListener('submit', async (e) => {
     e.preventDefault();
     const currentPass = document.getElementById('inputCurrentPass').value;
     const newPass = document.getElementById('inputNewPass').value;
@@ -3503,6 +3551,22 @@ BARCODE SYMBOL    : ||| | |||| | ||| |||| ${savedPatientId}
     }
     if (newPass !== confirmPass) {
       showToast('⚠️ New password and confirmation do not match');
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/account/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Niramaya-Portal': 'patient' },
+        body: JSON.stringify({ currentPassword: currentPass, newPassword: newPass })
+      });
+      const data = await res.json();
+      if (!data || !data.success) {
+        showToast('⚠️ ' + ((data && data.message) || 'Could not update password'));
+        return;
+      }
+    } catch (err) {
+      showToast('⚠️ Could not update password. Please try again.');
       return;
     }
 
