@@ -193,6 +193,12 @@ public class DBConnection {
                 initTables();
                 verifyTablesExist();
             }
+
+            // Always make sure the nurse vitals notes column exists (needed by nurse vitals save)
+            try (Connection alterConn = getConnection();
+                 Statement alterStmt = alterConn.createStatement()) {
+                try { alterStmt.execute("ALTER TABLE patient_vitals ADD COLUMN nurse_notes TEXT"); } catch (Exception ignored) {}
+            } catch (Exception ignored) {}
         } catch (Exception e) {
             System.err.println("[SQL Exception] DB Connection Init Warning: " + e.getMessage());
             e.printStackTrace();
