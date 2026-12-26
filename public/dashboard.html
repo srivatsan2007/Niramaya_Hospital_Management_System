@@ -4827,8 +4827,40 @@ BARCODE SYMBOL    : ||| | |||| | ||| |||| ${savedPatientId}
     renderDashUpcomingAppts();
   }
 
-  // Cross-tab real-time prescription synchronization listener
-  window.addEventListener('storage', (e) => {
+      // Fallback: make any unwired document buttons in the patient dashboard work.
+    document.addEventListener('click', function(e) {
+      const el = e.target.closest('button, a');
+      if (!el) return;
+      const onclick = el.getAttribute('onclick') || '';
+      const href = el.getAttribute('href') || '';
+      const hasHref = href && href !== '#' && href !== '';
+      const controlKeywords = ['if','for','while','switch','try','return','const','let','var'];
+      const m = onclick.match(/([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/);
+      const fnName = m ? m[1] : null;
+      const isComplex = controlKeywords.some(k => onclick.trim().startsWith(k));
+      const isDead = !!onclick && !isComplex && (!fnName || typeof window[fnName] !== 'function');
+      const isUnwired = !onclick || isDead;
+      if (isComplex) return;
+      if (!isUnwired && !hasHref) return;
+      if (hasHref && !isUnwired) return;
+      const t = (el.textContent || '').toLowerCase();
+      if (t.indexOf('rx') !== -1 && t.indexOf('pending') === -1) {
+        e.preventDefault();
+        try { switchView('prescriptions'); } catch (err) {}
+      } else if (t.indexOf('bill') !== -1 || t.indexOf('invoice') !== -1) {
+        e.preventDefault();
+        try { switchView('billing'); } catch (err) {}
+      } else if (t.indexOf('lab report') !== -1 || t.indexOf('lab-report') !== -1) {
+        e.preventDefault();
+        try { switchView('laboratory'); if (typeof switchLabTab === 'function') switchLabTab('reports'); } catch (err) {}
+      } else if (t.indexOf('pharmacy') !== -1 || t.indexOf('pharma') !== -1) {
+        e.preventDefault();
+        try { switchView('pharmacy'); } catch (err) {}
+      }
+    }, true);
+
+    // Cross-tab real-time prescription synchronization listener
+    window.addEventListener('storage', (e) => {
     if (e.key === 'niramaya_rx_latest_broadcast' || e.key === 'niramaya_all_prescriptions' || e.key === 'niramaya_all_appointments' || (e.key && e.key.startsWith('niramaya_prescriptions_'))) {
       renderUserBookings();
     }
@@ -6872,6 +6904,8 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
         const rxBtn = isCompleted
           ? `<button type="button" class="btn btn-ghost btn-sm" onclick='switchView("prescriptions")' style="border:1px solid #0D6EFD; color:#0D6EFD; padding:4px 8px; font-size:0.75rem; border-radius:6px;">📝 Rx</button>`
           : '';
+        const labBtn = `<button type="button" class="btn btn-ghost btn-sm" onclick='switchView("laboratory"); if(typeof switchLabTab==="function") switchLabTab("reports");' style="border:1px solid #00C853; color:#00C853; padding:4px 8px; font-size:0.75rem; border-radius:6px;">🧪 Lab Report</button>`;
+        const pharmBtn = `<button type="button" class="btn btn-ghost btn-sm" onclick='switchView("pharmacy")' style="border:1px solid #6f42c1; color:#6f42c1; padding:4px 8px; font-size:0.75rem; border-radius:6px;">💊 Pharmacy Invoice</button>`;
 
         return `
           <tr style="border-bottom:1px solid var(--line);">
@@ -6892,12 +6926,28 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
                 ${meetingBtn}
                 ${invoiceBtn}
                 ${rxBtn}
+                ${labBtn}
+                ${pharmBtn}
               </div>
             </td>
           </tr>
         `;
       }).join('');
     }
+
+    // Compatibility aliases for consultation document buttons that users may have added.
+    window.viewConsultationRx = function(token) { try { switchView('prescriptions'); } catch (e) {} };
+    window.viewConsultationBill = function(token) { try { viewConsultationInvoice(token); } catch (e) {} };
+    window.viewConsultationBillInvoice = function(token) { try { viewConsultationInvoice(token); } catch (e) {} };
+    window.viewConsultationInvoice = window.viewConsultationInvoice || function(token) { try { viewConsultationInvoice(token); } catch (e) {} };
+    window.viewConsultationLabReport = function(token) { try { switchView('laboratory'); if (typeof switchLabTab === 'function') switchLabTab('reports'); } catch (e) {} };
+    window.viewConsultationLab = window.viewConsultationLabReport;
+    window.viewConsultationPharmacyInvoice = function(token) { try { switchView('pharmacy'); } catch (e) {} };
+    window.viewConsultationPharma = window.viewConsultationPharmacyInvoice;
+    window.downloadConsultationRx = window.viewConsultationRx;
+    window.downloadConsultationBill = window.viewConsultationBill;
+    window.downloadConsultationLabReport = window.viewConsultationLabReport;
+    window.downloadConsultationPharmacyInvoice = window.viewConsultationPharmacyInvoice;
 
     window.viewConsultationInvoice = function(token) {
       const list = window.cachedConsultations || [];
