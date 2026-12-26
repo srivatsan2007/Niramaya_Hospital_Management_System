@@ -2705,6 +2705,8 @@
 
       initCharts();
       loadAllLiveStats();
+      loadAdminNotifications();
+      setInterval(loadAdminNotifications, 8000);
       initDbManager();
       loadSurgeriesTable();
       loadBirthsTable();
@@ -3103,6 +3105,7 @@
       loadIpdBedsData();
       loadAdminHospitalQueue();
       loadAdminFollowups();
+      loadAdminNotifications();
     }, 5000);
 
     async function loadCounterPaymentsTable() {
@@ -3970,8 +3973,41 @@
 
     function toggleNotifications() {
       const dd = document.getElementById("notifDropdown");
+      const opening = !dd.classList.contains("active");
       dd.classList.toggle("active");
+      if (opening) loadAdminNotifications(true);
     }
+
+    async function loadAdminNotifications(markRead) {
+      try {
+        const res = await fetch('/api/admin/notifications');
+        if (!res.ok) return;
+        const list = await res.json();
+        const items = Array.isArray(list) ? list : [];
+        const unread = items.filter(n => String(n.isRead) === '0').length;
+        const dot = document.getElementById('notifDot');
+        if (dot) dot.style.display = unread > 0 ? 'block' : 'none';
+        const box = document.getElementById('notifList');
+        if (box) {
+          if (items.length === 0) {
+            box.innerHTML = '<div class="notif-item">No alerts yet.</div>';
+          } else {
+            box.innerHTML = items.slice(0, 40).map(n => `
+              <div class="notif-item">
+                <div style="font-weight:700; font-size:0.85rem; color:var(--text-main, #0F172A);">${escapeHTML(n.title || 'Alert')}</div>
+                <div style="font-size:0.78rem; color:var(--text-muted, #475569); margin-top:3px; line-height:1.35;">${escapeHTML(n.message || '')}</div>
+                <div style="font-size:0.7rem; color:#94A3B8; margin-top:4px;">${escapeHTML(n.timestamp || '')}${String(n.isRead) === '0' ? ' • NEW' : ''}</div>
+              </div>
+            `).join('');
+          }
+        }
+        if (markRead && unread > 0) {
+          await fetch('/api/admin/notifications', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+          if (dot) dot.style.display = 'none';
+        }
+      } catch (e) {}
+    }
+    window.loadAdminNotifications = loadAdminNotifications;
 
     // =========================================================================
     // OPTION A: OPERATION THEATER & SURGERY REGISTRY CONTROLLER

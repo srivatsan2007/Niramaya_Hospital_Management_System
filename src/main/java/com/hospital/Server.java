@@ -348,6 +348,7 @@ public class Server {
                 case "/api/pharmacy/complete-order":
                 case "/api/pharmacy/generate-bill":
                 case "/api/pharmacy/set-price":
+                case "/api/pharmacy/notifications":
                     return r.equals("pharmacy");
                 default:
                     return true;
@@ -502,6 +503,7 @@ public class Server {
         addRoute(server, "/api/pharmacy/edit-medicine", new PharmacyEditMedicineHandler());
         addRoute(server, "/api/pharmacy/update-stock", new PharmacyUpdateStockHandler());
         addRoute(server, "/api/pharmacy/delete-medicine", new PharmacyDeleteMedicineHandler());
+        addRoute(server, "/api/pharmacy/notifications", new PharmacyNotificationsHandler());
 
         // Admin Medicine Inventory APIs
         addRoute(server, "/api/admin/medicines", new PharmacyMedicinesHandler());
@@ -3055,6 +3057,12 @@ public class Server {
             }
 
             boolean ok = medicineDAO.createMedicine(m);
+            if (ok) {
+                Medicine saved = medicineDAO.getMedicineById(m.getMedicineId());
+                if (saved == null) saved = m;
+                notifyInventoryAction(exchange, "Medicine Added", saved);
+                notifyLowStockIfNeeded(saved, "Added");
+            }
             send(exchange, 200, "application/json",
                     String.format("{\"success\":%b,\"medicineId\":\"%s\"}", ok, escape(m.getMedicineId())));
         }
@@ -3123,7 +3131,13 @@ public class Server {
             }
 
             boolean ok = medicineDAO.updateMedicine(med);
-            send(exchange, 200, "application/json", String.format("{\"success\":%b}", ok));
+            if (ok) {
+                Medicine saved = medicineDAO.getMedicineById(med.getMedicineId());
+                if (saved == null) saved = med;
+                notifyInventoryAction(exchange, "Medicine Details Updated", saved);
+                notifyLowStockIfNeeded(saved, "Updated");
+            }
+            send(exchange, 200, "application/json", String.format("{\"success\":%b,\"message\":\"%s\"}", ok, ok ? "Medicine updated successfully." : "Failed to update medicine in the database."));
         }
     }
 
@@ -3171,7 +3185,16 @@ public class Server {
             }
             int remainingStock = updatedMed != null ? updatedMed.getStockQuantity() : 0;
             String status = updatedMed != null ? updatedMed.getStatus() : "";
-            send(exchange, 200, "application/json", String.format("{\"success\":%b,\"newStock\":%d,\"status\":\"%s\"}", ok, remainingStock, escape(status)));
+            if (ok && updatedMed != null) {
+                String actor = exchange.getRequestURI().getPath().startsWith("/api/admin/") ? "Admin" : "Pharmacy";
+                String title = "Stock Updated: " + updatedMed.getMedicineName() + " (" + updatedMed.getMedicineId() + ")";
+                String message = actor + " changed stock of " + updatedMed.getMedicineName() + " (" + updatedMed.getMedicineId() + ") by "
+                        + actionType + " " + quantity + ". New stock: " + remainingStock + " units (minimum: " + updatedMed.getMinimumStock()
+                        + "). Status: " + status + ". Reason: " + reason + (remarks.isEmpty() ? "" : " - " + remarks) + ". Please review and approve.";
+                notificationManager.addNotification(title, message, "INVENTORY_APPROVAL");
+                notifyLowStockIfNeeded(updatedMed, "Stock Update");
+            }
+            send(exchange, 200, "application/json", String.format("{\"success\":%b,\"newStock\":%d,\"status\":\"%s\",\"message\":\"%s\"}", ok, remainingStock, escape(status), ok ? "Stock updated" : "Failed to update stock in the database."));
         }
     }
 
@@ -3189,9 +3212,49 @@ public class Server {
                 return;
             }
 
+            Medicine existing = medicineDAO.getMedicineById(medicineId);
             boolean ok = medicineDAO.deleteMedicine(medicineId);
-            send(exchange, 200, "application/json", String.format("{\"success\":%b}", ok));
+            if (ok) {
+                String actor = exchange.getRequestURI().getPath().startsWith("/api/admin/") ? "Admin" : "Pharmacy";
+                String name = existing != null ? existing.getMedicineName() : medicineId;
+                String title = "Medicine Deleted: " + name + " (" + medicineId + ")";
+                String message = actor + " deleted medicine " + name + " (" + medicineId + ") from inventory"
+                        + (existing != null ? " (stock before delete: " + existing.getStockQuantity() + " units, batch: " + existing.getBatchNumber() + ")" : "")
+                        + ". Please review and approve.";
+                notificationManager.addNotification(title, message, "INVENTORY_APPROVAL");
+            }
+            send(exchange, 200, "application/json", String.format("{\"success\":%b,\"message\":\"%s\"}", ok, ok ? "Medicine deleted successfully." : "Medicine not found or could not be deleted."));
         }
+    }
+
+    // Shared helper: send an inventory approval message to the Admin dashboard
+    private static void notifyInventoryAction(HttpExchange exchange, String action, Medicine med) {
+        if (med == null) return;
+        String actor = exchange.getRequestURI().getPath().startsWith("/api/admin/") ? "Admin" : "Pharmacy";
+        String title = action + ": " + med.getMedicineName() + " (" + med.getMedicineId() + ")";
+        String message = actor + " " + action.toLowerCase() + " - " + med.getMedicineName() + " (" + med.getMedicineId() + ")"
+                + ", Batch: " + (med.getBatchNumber() != null ? med.getBatchNumber() : "-")
+                + ", Stock: " + med.getStockQuantity() + " units (min " + med.getMinimumStock() + ")"
+                + ", Selling price: Rs." + String.format("%.2f", med.getSellingPrice())
+                + ", Status: " + (med.getStatus() != null ? med.getStatus() : "-") + ". Please review and approve.";
+        notificationManager.addNotification(title, message, "INVENTORY_APPROVAL");
+    }
+
+    // Shared helper: store a low stock / out of stock alert in the database (no duplicate unread alerts)
+    private static void notifyLowStockIfNeeded(Medicine med, String cause) {
+        if (med == null) return;
+        int stock = med.getStockQuantity();
+        int min = med.getMinimumStock() > 0 ? med.getMinimumStock() : 15;
+        boolean out = stock <= 0 || "Out of Stock".equalsIgnoreCase(med.getStatus());
+        boolean low = stock <= min || "Low Stock".equalsIgnoreCase(med.getStatus());
+        if (!out && !low) return;
+        String kind = out ? "OUT OF STOCK" : "LOW STOCK";
+        String title = (out ? "Out of Stock: " : "Low Stock: ") + med.getMedicineName() + " (" + med.getMedicineId() + ")";
+        String message = kind + " alert (" + cause + "): " + med.getMedicineName() + " (" + med.getMedicineId() + ")"
+                + " has " + stock + " units left. Minimum stock level is " + min
+                + (med.getRackNumber() != null && !med.getRackNumber().isEmpty() ? ". Rack: " + med.getRackNumber() : "")
+                + ". Please restock soon.";
+        notificationManager.addNotificationOnce(title, message, "LOW_STOCK");
     }
 
     private static int tryParseInt(String val, int def) {
@@ -4059,25 +4122,48 @@ public class Server {
         }
     }
 
+    private static String formatSystemNotificationsJson(List<Map<String, String>> notifs) {
+        StringBuilder json = new StringBuilder("[");
+        for (int i = 0; i < notifs.size(); i++) {
+            Map<String, String> n = notifs.get(i);
+            json.append("{");
+            json.append("\"id\":\"").append(escape(n.get("id"))).append("\",");
+            json.append("\"title\":\"").append(escape(n.get("title"))).append("\",");
+            json.append("\"message\":\"").append(escape(n.get("message"))).append("\",");
+            json.append("\"type\":\"").append(escape(n.get("type"))).append("\",");
+            json.append("\"timestamp\":\"").append(escape(n.get("timestamp"))).append("\",");
+            json.append("\"isRead\":").append(n.get("isRead"));
+            json.append("}").append(i < notifs.size() - 1 ? "," : "");
+        }
+        json.append("]");
+        return json.toString();
+    }
+
     static class AdminNotificationsHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
             if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
                 List<Map<String, String>> notifs = notificationManager.getAllNotifications();
-                StringBuilder json = new StringBuilder("[");
-                for (int i = 0; i < notifs.size(); i++) {
-                    Map<String, String> n = notifs.get(i);
-                    json.append("{");
-                    json.append("\"id\":\"").append(escape(n.get("id"))).append("\",");
-                    json.append("\"title\":\"").append(escape(n.get("title"))).append("\",");
-                    json.append("\"message\":\"").append(escape(n.get("message"))).append("\",");
-                    json.append("\"type\":\"").append(escape(n.get("type"))).append("\",");
-                    json.append("\"timestamp\":\"").append(escape(n.get("timestamp"))).append("\",");
-                    json.append("\"isRead\":").append(n.get("isRead"));
-                    json.append("}").append(i < notifs.size() - 1 ? "," : "");
-                }
-                json.append("]");
-                send(exchange, 200, "application/json", json.toString());
+                send(exchange, 200, "application/json", formatSystemNotificationsJson(notifs));
+            } else if ("POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                notificationManager.markAllRead();
+                send(exchange, 200, "application/json", "{\"success\":true}");
+            } else {
+                send(exchange, 405, "text/plain", "Method Not Allowed");
+            }
+        }
+    }
+
+    // GET & POST /api/pharmacy/notifications (inventory alerts for the Pharmacy dashboard)
+    static class PharmacyNotificationsHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                List<Map<String, String>> notifs = notificationManager.getNotificationsByTypes("LOW_STOCK", "INVENTORY_APPROVAL");
+                send(exchange, 200, "application/json", formatSystemNotificationsJson(notifs));
+            } else if ("POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                notificationManager.markReadByTypes("LOW_STOCK", "INVENTORY_APPROVAL");
+                send(exchange, 200, "application/json", "{\"success\":true}");
             } else {
                 send(exchange, 405, "text/plain", "Method Not Allowed");
             }
@@ -5885,6 +5971,16 @@ public class Server {
             }
             PharmacyOrder before = orderId != null ? pharmacyOrderDAO.getOrderById(orderId) : null;
             boolean ok = pharmacyOrderDAO.markOrderCompleted(orderId);
+            if (ok) {
+                // Check each dispensed medicine for low / out of stock after stock deduction
+                List<PharmacyOrderItem> dispensedItems = orderId != null ? pharmacyOrderDAO.getOrderItems(orderId) : new ArrayList<>();
+                for (PharmacyOrderItem it : dispensedItems) {
+                    Medicine med = null;
+                    if (it.getMedicineId() != null && !it.getMedicineId().isEmpty()) med = medicineDAO.getMedicineById(it.getMedicineId());
+                    if (med == null && it.getMedicineName() != null) med = medicineDAO.getMedicineByName(it.getMedicineName());
+                    if (med != null) notifyLowStockIfNeeded(med, "Dispensed");
+                }
+            }
             String msg;
             if (ok) {
                 msg = "Pharmacy order marked completed";

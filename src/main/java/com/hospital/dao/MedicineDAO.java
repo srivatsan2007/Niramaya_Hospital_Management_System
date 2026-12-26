@@ -6,34 +6,12 @@ import com.hospital.service.StockManager;
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Data Access Object for Medicine Inventory in Niramaya Hospitals.
- * Uses PreparedStatements for all database queries with SQLite/MySQL fallback.
+ * All medicine data is stored in and read from the database only.
  */
 public class MedicineDAO {
-
-    private static final Map<String, Medicine> IN_MEMORY_MEDICINES = new ConcurrentHashMap<>();
-
-    static {
-        seedInitialMedicines();
-    }
-
-    private static void seedInitialMedicines() {
-        seedMedicine(new Medicine("MED-000101", "Paracetamol", "Acetaminophen", "Tablet", "650mg", "Tablet", "Cipla Healthcare", "BN-1084", "2024-01-15", "2028-12-31", 30.0, 40.0, 12.0, 500, 15, "R-101", "Niramaya Supplies", "+91 98765 00001", "Cool Dry Place", "No", "Analgesic & Antipyretic", "In Stock", "2024-01-15", "2026-07-29"));
-        seedMedicine(new Medicine("MED-000102", "Amoxicillin", "Amoxicillin Trihydrate", "Capsule", "500mg", "Capsule", "Sun Pharma", "BN-2091", "2024-02-10", "2027-10-30", 140.0, 180.0, 12.0, 350, 20, "R-102", "Sun Distro", "+91 98765 00002", "Below 25°C", "Yes", "Antibiotic", "In Stock", "2024-02-10", "2026-07-29"));
-        seedMedicine(new Medicine("MED-000103", "Vitamin D3", "Cholecalciferol", "Capsule", "60K IU", "Capsule", "Zydus Cadila", "BN-3042", "2024-03-01", "2029-05-15", 280.0, 350.0, 12.0, 200, 10, "R-103", "Zydus Pharma", "+91 98765 00003", "Protect from Light", "No", "Vitamin Supplement", "In Stock", "2024-03-01", "2026-07-29"));
-        seedMedicine(new Medicine("MED-000104", "Pantoprazole", "Pantoprazole Sodium", "Tablet", "40mg", "Tablet", "Alkem Labs", "BN-4011", "2024-01-20", "2028-08-20", 70.0, 90.0, 12.0, 12, 15, "R-104", "Alkem Distro", "+91 98765 00004", "Cool Place", "No", "Antacid PPI", "Low Stock", "2024-01-20", "2026-07-29"));
-        seedMedicine(new Medicine("MED-000105", "Azithromycin", "Azithromycin Dihydrate", "Tablet", "500mg", "Tablet", "Lupin Pharma", "BN-5089", "2024-04-12", "2027-11-30", 170.0, 220.0, 12.0, 180, 15, "R-105", "Lupin Agency", "+91 98765 00005", "Cool Dry Place", "Yes", "Macrolide Antibiotic", "In Stock", "2024-04-12", "2026-07-29"));
-        seedMedicine(new Medicine("MED-000106", "Cough Syrup", "Dextromethorphan", "Syrup", "100ml", "Syrup", "Dabur Health", "BN-6012", "2024-05-01", "2024-08-01", 85.0, 110.0, 12.0, 45, 10, "R-106", "Dabur Depot", "+91 98765 00006", "Room Temperature", "No", "Cough Suppressant", "Expired", "2024-05-01", "2026-07-29"));
-    }
-
-    private static void seedMedicine(Medicine med) {
-        IN_MEMORY_MEDICINES.put(med.getMedicineId(), med);
-        IN_MEMORY_MEDICINES.put(med.getMedicineName().toLowerCase(), med);
-    }
 
     public List<Medicine> getAllMedicines() {
         List<Medicine> list = new ArrayList<>();
@@ -45,11 +23,7 @@ public class MedicineDAO {
                 list.add(mapResultSetToMedicine(rs));
             }
         } catch (Exception e) {
-            // System.err.println("MedicineDAO getAllMedicines fallback: " + e.getMessage());
-        }
-
-        if (list.isEmpty()) {
-            return new ArrayList<>(IN_MEMORY_MEDICINES.values());
+            System.err.println("MedicineDAO getAllMedicines error: " + e.getMessage());
         }
         return list;
     }
@@ -76,9 +50,10 @@ public class MedicineDAO {
                     return mapResultSetToMedicine(rs);
                 }
             }
-        } catch (Exception ignored) {}
-
-        return IN_MEMORY_MEDICINES.get(medicineId);
+        } catch (Exception e) {
+            System.err.println("MedicineDAO getMedicineById error: " + e.getMessage());
+        }
+        return null;
     }
 
     public Medicine getMedicineByName(String name) {
@@ -95,12 +70,8 @@ public class MedicineDAO {
                     return mapResultSetToMedicine(rs);
                 }
             }
-        } catch (Exception ignored) {}
-
-        for (Medicine m : IN_MEMORY_MEDICINES.values()) {
-            if (m.getMedicineName().toLowerCase().contains(cleanName) || cleanName.contains(m.getMedicineName().toLowerCase())) {
-                return m;
-            }
+        } catch (Exception e) {
+            System.err.println("MedicineDAO getMedicineByName error: " + e.getMessage());
         }
         return null;
     }
@@ -125,9 +96,6 @@ public class MedicineDAO {
         if (med.getStatus() == null || med.getStatus().isEmpty()) {
             med.setStatus(StockManager.calculateStatus(med.getStockQuantity(), med.getMinimumStock(), med.getExpiryDate()));
         }
-
-        IN_MEMORY_MEDICINES.put(med.getMedicineId(), med);
-        IN_MEMORY_MEDICINES.put(med.getMedicineName().toLowerCase(), med);
 
         String sql;
         if (DBConnection.isPostgreSQL()) {
@@ -178,10 +146,6 @@ public class MedicineDAO {
 
     public boolean updateMedicine(Medicine med) {
         med.setStatus(StockManager.calculateStatus(med.getStockQuantity(), med.getMinimumStock(), med.getExpiryDate()));
-        IN_MEMORY_MEDICINES.put(med.getMedicineId(), med);
-        if (med.getMedicineName() != null) {
-            IN_MEMORY_MEDICINES.put(med.getMedicineName().toLowerCase(), med);
-        }
 
         String sql = "UPDATE medicines SET medicine_name = ?, generic_name = ?, category = ?, strength = ?, dosage_form = ?, manufacturer = ?, batch_number = ?, purchase_price = ?, selling_price = ?, unit_price = ?, gst_percentage = ?, stock_quantity = ?, minimum_stock = ?, expiry_date = ?, rack_number = ?, supplier_name = ?, supplier_contact = ?, storage_instructions = ?, prescription_required = ?, description = ?, status = ?, updated_at = ?, stock_updated_at = ? WHERE medicine_id = ?";
         String nowStr = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
@@ -214,18 +178,11 @@ public class MedicineDAO {
             return pstmt.executeUpdate() > 0;
         } catch (Exception e) {
             System.err.println("MedicineDAO updateMedicine error: " + e.getMessage());
-            return true;
+            return false;
         }
     }
 
     public boolean updateStockAndStatus(String medicineId, int newStock, String newStatus) {
-        Medicine med = getMedicineById(medicineId);
-        if (med != null) {
-            med.setStockQuantity(newStock);
-            med.setStatus(newStatus);
-            IN_MEMORY_MEDICINES.put(medicineId, med);
-        }
-
         String sql = "UPDATE medicines SET stock_quantity = ?, status = ?, updated_at = ?, stock_updated_at = ? WHERE medicine_id = ?";
         String nowStr = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
         try (Connection conn = DBConnection.getConnection();
@@ -237,7 +194,8 @@ public class MedicineDAO {
             pstmt.setString(5, medicineId);
             return pstmt.executeUpdate() > 0;
         } catch (Exception e) {
-            return true;
+            System.err.println("MedicineDAO updateStockAndStatus error: " + e.getMessage());
+            return false;
         }
     }
 
@@ -252,14 +210,14 @@ public class MedicineDAO {
     }
 
     public boolean deleteMedicine(String medicineId) {
-        IN_MEMORY_MEDICINES.remove(medicineId);
         String sql = "DELETE FROM medicines WHERE medicine_id = ?";
         try (Connection conn = DBConnection.getConnection();
              PreparedStatement pstmt = conn.prepareStatement(sql)) {
             pstmt.setString(1, medicineId);
             return pstmt.executeUpdate() > 0;
         } catch (Exception e) {
-            return true;
+            System.err.println("MedicineDAO deleteMedicine error: " + e.getMessage());
+            return false;
         }
     }
 

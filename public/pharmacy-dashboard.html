@@ -339,6 +339,18 @@
       <span id="pharmStockStatusText">Checking inventory...</span>
     </div>
 
+    <!-- DATABASE STORED INVENTORY & LOW STOCK NOTIFICATIONS -->
+    <div style="position:relative;">
+      <button class="btn btn-ghost" onclick="togglePharmacyNotifications()" style="position:relative; color:#fff; border:1px solid rgba(255,255,255,0.3); font-size:0.8rem; padding:6px 12px;">
+        🔔 Alerts
+        <span id="pharmNotifDot" style="display:none; position:absolute; top:-6px; right:-6px; background:#EF4444; color:#fff; font-size:0.68rem; font-weight:800; padding:1px 6px; border-radius:10px;">0</span>
+      </button>
+      <div id="pharmNotifDropdown" style="display:none; position:absolute; right:0; top:42px; width:360px; max-height:420px; overflow-y:auto; background:#fff; color:#0F172A; border-radius:10px; box-shadow:0 12px 34px rgba(0,0,0,0.28); padding:10px; z-index:9999; text-align:left;">
+        <div style="font-weight:800; padding:4px 6px 8px; color:#0F172A;">Inventory & Low Stock Alerts</div>
+        <div id="pharmNotifList"><div style="padding:8px; color:#64748B;">Loading...</div></div>
+      </div>
+    </div>
+
     <button class="btn btn-primary" onclick="openPharmacyInvoiceModal()" style="font-size:0.8rem; padding:6px 14px; background:#2563EB; border:none; font-weight:700; box-shadow:0 4px 12px rgba(37,99,235,0.3);">🧾 + Generate Pharmacy Bill</button>
     <div style="text-align:right;">
       <b id="staffName" style="display:block; font-size:0.95rem;">Pharmacist Staff</b>
@@ -1071,9 +1083,58 @@
     loadPharmacyOrders();
     loadInventoryTable();
     loadPharmOnlineDoctors();
+    loadPharmacyNotifications();
     renderPharmacyInvoicesTable();
     setInterval(loadPharmOnlineDoctors, 5000);
+    setInterval(loadPharmacyNotifications, 8000);
+    document.addEventListener('click', (ev) => {
+      const dd = document.getElementById('pharmNotifDropdown');
+      const btn = ev.target && ev.target.closest ? ev.target.closest('button[onclick="togglePharmacyNotifications()"]') : null;
+      if (dd && dd.style.display === 'block' && !dd.contains(ev.target) && !btn) dd.style.display = 'none';
+    });
   });
+
+  async function loadPharmacyNotifications(markRead) {
+    try {
+      const res = await fetch('/api/pharmacy/notifications');
+      if (!res.ok) return;
+      const list = await res.json();
+      const items = Array.isArray(list) ? list : [];
+      const unread = items.filter(n => String(n.isRead) === '0').length;
+      const dot = document.getElementById('pharmNotifDot');
+      if (dot) {
+        dot.style.display = unread > 0 ? 'inline-block' : 'none';
+        dot.textContent = unread > 99 ? '99+' : String(unread);
+      }
+      const box = document.getElementById('pharmNotifList');
+      if (box) {
+        if (items.length === 0) {
+          box.innerHTML = '<div style="padding:8px; color:#64748B;">No inventory or low stock alerts yet.</div>';
+        } else {
+          const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+          box.innerHTML = items.slice(0, 40).map(n => `
+            <div style="padding:8px; border-bottom:1px solid #E2E8F0;">
+              <div style="font-weight:700; font-size:0.83rem; color:${n.type === 'LOW_STOCK' ? '#B45309' : '#0F172A'};">${esc(n.title || 'Alert')}</div>
+              <div style="font-size:0.77rem; color:#475569; margin-top:3px; line-height:1.35;">${esc(n.message || '')}</div>
+              <div style="font-size:0.7rem; color:#94A3B8; margin-top:4px;">${esc(n.timestamp || '')}${String(n.isRead) === '0' ? ' • NEW' : ''}</div>
+            </div>
+          `).join('');
+        }
+      }
+      if (markRead && unread > 0) {
+        await fetch('/api/pharmacy/notifications', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        loadPharmacyNotifications();
+      }
+    } catch (e) {}
+  }
+
+  function togglePharmacyNotifications() {
+    const dd = document.getElementById('pharmNotifDropdown');
+    if (!dd) return;
+    const opening = dd.style.display !== 'block';
+    dd.style.display = opening ? 'block' : 'none';
+    if (opening) loadPharmacyNotifications(true);
+  }
 
   window.addEventListener('storage', () => {
     loadPharmacyOrders();

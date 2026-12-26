@@ -979,24 +979,7 @@ public class DBConnection {
                 try { stmt.execute(colSql); } catch (Exception ignored) {}
             }
 
-            // Seed default medicines if empty
-            try {
-                if (isPostgreSQL()) {
-                    stmt.execute("INSERT INTO medicines (medicine_id, medicine_name, generic_name, category, strength, dosage_form, manufacturer, batch_number, manufacturing_date, expiry_date, purchase_price, selling_price, unit_price, gst_percentage, stock_quantity, minimum_stock, rack_number, supplier_name, supplier_contact, storage_instructions, prescription_required, description, status, created_at, updated_at) VALUES " +
-                            "('MED101', 'Paracetamol 650mg', 'Paracetamol', 'Tablet', '650mg', 'Tablet', 'Apex Pharma', 'BT-9081', '2025-01-10', '2027-12-31', 30.0, 40.0, 4.0, 12.0, 250, 15, 'R-101', 'Niramaya Supplies', '+91 98765 00001', 'Store in cool dry place', 'No', 'Fever and pain relief', 'In Stock', '2026-07-29', '2026-07-29'), " +
-                            "('MED102', 'Amoxicillin 500mg', 'Amoxicillin', 'Capsule', '500mg', 'Capsule', 'Sun Pharma', 'BT-9082', '2025-02-15', '2027-08-31', 120.0, 180.0, 18.0, 12.0, 150, 15, 'R-102', 'Niramaya Supplies', '+91 98765 00001', 'Store below 25C', 'Yes', 'Antibiotic capsule', 'In Stock', '2026-07-29', '2026-07-29'), " +
-                            "('MED103', 'Vitamin D3 60K', 'Cholecalciferol', 'Capsule', '60K IU', 'Capsule', 'Cipla', 'BT-9083', '2025-03-01', '2028-03-31', 250.0, 350.0, 35.0, 12.0, 100, 10, 'R-103', 'Niramaya Supplies', '+91 98765 00001', 'Store in dry place', 'No', 'Vitamin D Supplement', 'In Stock', '2026-07-29', '2026-07-29'), " +
-                            "('MED104', 'Metformin 500mg', 'Metformin', 'Tablet', '500mg', 'Tablet', 'Torrent Pharma', 'BT-9084', '2025-01-20', '2027-11-30', 80.0, 120.0, 12.0, 12.0, 200, 20, 'R-104', 'Niramaya Supplies', '+91 98765 00001', 'Store below 30C', 'Yes', 'Anti-diabetic tablet', 'In Stock', '2026-07-29', '2026-07-29'), " +
-                            "('MED105', 'Pantoprazole 40mg', 'Pantoprazole', 'Tablet', '40mg', 'Tablet', 'Alkem Labs', 'BT-9085', '2025-02-01', '2027-09-30', 60.0, 95.0, 9.5, 12.0, 180, 15, 'R-105', 'Niramaya Supplies', '+91 98765 00001', 'Store in cool dry place', 'No', 'Antacid / GERD medication', 'In Stock', '2026-07-29', '2026-07-29') ON CONFLICT (medicine_id) DO NOTHING;");
-                } else {
-                    stmt.execute("INSERT OR IGNORE INTO medicines (medicine_id, medicine_name, generic_name, category, strength, dosage_form, manufacturer, batch_number, manufacturing_date, expiry_date, purchase_price, selling_price, unit_price, gst_percentage, stock_quantity, minimum_stock, rack_number, supplier_name, supplier_contact, storage_instructions, prescription_required, description, status, created_at, updated_at) VALUES " +
-                            "('MED101', 'Paracetamol 650mg', 'Paracetamol', 'Tablet', '650mg', 'Tablet', 'Apex Pharma', 'BT-9081', '2025-01-10', '2027-12-31', 30.0, 40.0, 4.0, 12.0, 250, 15, 'R-101', 'Niramaya Supplies', '+91 98765 00001', 'Store in cool dry place', 'No', 'Fever and pain relief', 'In Stock', '2026-07-29', '2026-07-29'), " +
-                            "('MED102', 'Amoxicillin 500mg', 'Amoxicillin', 'Capsule', '500mg', 'Capsule', 'Sun Pharma', 'BT-9082', '2025-02-15', '2027-08-31', 120.0, 180.0, 18.0, 12.0, 150, 15, 'R-102', 'Niramaya Supplies', '+91 98765 00001', 'Store below 25C', 'Yes', 'Antibiotic capsule', 'In Stock', '2026-07-29', '2026-07-29'), " +
-                            "('MED103', 'Vitamin D3 60K', 'Cholecalciferol', 'Capsule', '60K IU', 'Capsule', 'Cipla', 'BT-9083', '2025-03-01', '2028-03-31', 250.0, 350.0, 35.0, 12.0, 100, 10, 'R-103', 'Niramaya Supplies', '+91 98765 00001', 'Store in dry place', 'No', 'Vitamin D Supplement', 'In Stock', '2026-07-29', '2026-07-29'), " +
-                            "('MED104', 'Metformin 500mg', 'Metformin', 'Tablet', '500mg', 'Tablet', 'Torrent Pharma', 'BT-9084', '2025-01-20', '2027-11-30', 80.0, 120.0, 12.0, 12.0, 200, 20, 'R-104', 'Niramaya Supplies', '+91 98765 00001', 'Store below 30C', 'Yes', 'Anti-diabetic tablet', 'In Stock', '2026-07-29', '2026-07-29'), " +
-                            "('MED105', 'Pantoprazole 40mg', 'Pantoprazole', 'Tablet', '40mg', 'Tablet', 'Alkem Labs', 'BT-9085', '2025-02-01', '2027-09-30', 60.0, 95.0, 9.5, 12.0, 180, 15, 'R-105', 'Niramaya Supplies', '+91 98765 00001', 'Store in cool dry place', 'No', 'Antacid / GERD medication', 'In Stock', '2026-07-29', '2026-07-29');");
-                }
-            } catch (Exception ignored) {}
+            // No fake/default medicine seed data. Medicines are stored only from Pharmacy/Admin inventory entries.
 
             // Seed default lab bookings & reports if empty
             try {
