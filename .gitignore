@@ -26,6 +26,10 @@ sources_linux.txt
 
 # Environment files and secrets
 .env
+.env.*
+!.env.example
+*.pem
+*.key
 .env.local
 .env.*.local
 

@@ -1755,24 +1755,26 @@
       localStorage.setItem('niramaya_doctors_registry', JSON.stringify(registry));
     }
 
-    function broadcastLiveAvailability(newStatus, acceptAppointments, isOnlineNow) {
+    async function broadcastLiveAvailability(newStatus, acceptAppointments, isOnlineNow) {
       const cleanDocId = docProfile.doctorId || 'DOC10084';
       const cleanEmail = currentUserEmail || 'doctor@niramaya.health';
       const cleanName = docProfile.name || 'Doctor';
       const cleanDept = docProfile.dept || 'General Medicine';
       const cleanDays = docProfile.days || 'Mon - Sun';
 
-      // 1. Post to Neon & SQLite Database API
-      fetch('/api/doctor/toggle-availability', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          doctorId: cleanDocId,
-          email: cleanEmail,
-          status: newStatus,
-          acceptAppointments: acceptAppointments
-        })
-      }).catch(e => {});
+      // 1. Save status in NEON database first, so every dashboard reads the same value
+      try {
+        await fetch('/api/doctor/toggle-availability', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            doctorId: cleanDocId,
+            email: cleanEmail,
+            status: newStatus,
+            acceptAppointments: acceptAppointments
+          })
+        });
+      } catch(e) {}
 
       // 2. Cross-tab Broadcast Channel for instantaneous 0ms reflection in Patient, Admin, Nurse, and Lab portals
       try {

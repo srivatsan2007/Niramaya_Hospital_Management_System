@@ -148,11 +148,22 @@ public class DoctorDAO {
         }
     }
 
+    /**
+     * A doctor is shown in the dashboards only when the doctor is Online and accepts appointments.
+     */
+    public boolean isDoctorOnline(Doctor doc) {
+        if (doc == null) return false;
+        String st = doc.getAvailableStatus() == null ? "" : doc.getAvailableStatus().toLowerCase();
+        boolean online = st.contains("online") && !st.contains("offline");
+        boolean accepting = doc.isAppointmentAvailable() && !"No".equalsIgnoreCase(doc.getAcceptAppointments());
+        return online && accepting;
+    }
+
     public List<Doctor> getOnlineAvailableDoctors() {
         List<Doctor> list = new ArrayList<>();
         String sql = DBConnection.isPostgreSQL()
-            ? "SELECT * FROM doctors WHERE (appointment_available = true OR accept_appointments = 'Yes' OR accept_appointments = '1' OR accept_appointments = 'true') AND (available_status IS NULL OR (LOWER(available_status) NOT LIKE '%offline%' AND LOWER(available_status) NOT LIKE '%leave%' AND LOWER(available_status) NOT LIKE '%inactive%')) AND (status IS NULL OR (LOWER(status) NOT LIKE '%offline%' AND LOWER(status) NOT LIKE '%leave%' AND LOWER(status) NOT LIKE '%inactive%')) ORDER BY doctor_id ASC"
-            : "SELECT * FROM doctors WHERE (appointment_available = 1 OR appointment_available = true OR accept_appointments = 'Yes' OR accept_appointments = '1' OR accept_appointments = 'true') AND (available_status IS NULL OR (LOWER(available_status) NOT LIKE '%offline%' AND LOWER(available_status) NOT LIKE '%leave%' AND LOWER(available_status) NOT LIKE '%inactive%')) AND (status IS NULL OR (LOWER(status) NOT LIKE '%offline%' AND LOWER(status) NOT LIKE '%leave%' AND LOWER(status) NOT LIKE '%inactive%')) ORDER BY doctor_id ASC";
+            ? "SELECT * FROM doctors WHERE appointment_available = true AND COALESCE(accept_appointments, 'Yes') NOT IN ('No', 'no', 'false', '0') AND LOWER(COALESCE(available_status, '')) LIKE '%online%' AND LOWER(COALESCE(available_status, '')) NOT LIKE '%offline%' AND LOWER(COALESCE(status, '')) LIKE '%online%' AND LOWER(COALESCE(status, '')) NOT LIKE '%offline%' ORDER BY doctor_id ASC"
+            : "SELECT * FROM doctors WHERE (appointment_available = 1 OR appointment_available = true) AND COALESCE(accept_appointments, 'Yes') NOT IN ('No', 'no', 'false', '0') AND LOWER(COALESCE(available_status, '')) LIKE '%online%' AND LOWER(COALESCE(available_status, '')) NOT LIKE '%offline%' AND LOWER(COALESCE(status, '')) LIKE '%online%' AND LOWER(COALESCE(status, '')) NOT LIKE '%offline%' ORDER BY doctor_id ASC";
         try (Connection conn = DBConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {

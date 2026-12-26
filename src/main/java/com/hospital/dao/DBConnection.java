@@ -35,6 +35,19 @@ public class DBConnection {
             } else if (dbUrl.startsWith("postgresql://")) {
                 dbUrl = "jdbc:postgresql://" + dbUrl.substring("postgresql://".length());
             }
+            // JDBC URLs do not accept user:password@; credentials are passed separately.
+            String pgPrefix = "jdbc:postgresql://";
+            if (dbUrl.startsWith(pgPrefix)) {
+                String rest = dbUrl.substring(pgPrefix.length());
+                int slash = rest.indexOf('/');
+                String authority = slash >= 0 ? rest.substring(0, slash) : rest;
+                int at = authority.lastIndexOf('@');
+                if (at >= 0) {
+                    dbUrl = pgPrefix + rest.substring(at + 1);
+                }
+            }
+            // Map libpq-style channel_binding to the JDBC driver property name.
+            dbUrl = dbUrl.replace("channel_binding=", "channelBinding=");
             if (!dbUrl.contains("sslmode=") && !dbUrl.contains("localhost")) {
                 dbUrl += (dbUrl.contains("?") ? "&" : "?") + "sslmode=require";
             }
@@ -95,10 +108,28 @@ public class DBConnection {
         return null;
     }
 
-    // Default MySQL configuration parameters
-    private static final String MYSQL_URL = "jdbc:mysql://localhost:3306/niramaya_hospital?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&createDatabaseIfNotExist=true&connectTimeout=2000";
-    private static final String MYSQL_USER = "root";
-    private static final String MYSQL_PASS = "root";
+    // MySQL is optional and only used when configured through environment variables.
+    // No host, user or password is stored in the source code.
+    private static final String MYSQL_URL = resolveMysqlUrl();
+    private static final String MYSQL_USER = envOrNull("MYSQL_USER");
+    private static final String MYSQL_PASS = envOrNull("MYSQL_PASS", "MYSQL_PASSWORD");
+
+    private static String envOrNull(String... names) {
+        for (String name : names) {
+            String v = System.getenv(name);
+            if (v != null && !v.trim().isEmpty()) return v.trim();
+        }
+        return null;
+    }
+
+    private static String resolveMysqlUrl() {
+        String url = envOrNull("MYSQL_URL");
+        if (url == null) return null;
+        if (url.startsWith("mysql://")) {
+            url = "jdbc:mysql://" + url.substring("mysql://".length());
+        }
+        return url;
+    }
 
     // SQLite embedded database fallback file (configurable for Render persistent disk)
     private static final String SQLITE_PATH = System.getenv("SQLITE_PATH") != null ? 
@@ -175,7 +206,7 @@ public class DBConnection {
                     try {
                         Connection c = createRawConnection();
                         if (c != null && !c.isClosed() && c.isValid(2)) {
-                            String dbType = isPostgreSQLAvailable ? ("Neon PostgreSQL (" + POSTGRES_URL + ")") :
+                            String dbType = isPostgreSQLAvailable ? "Neon PostgreSQL" :
                                             (isMySQLAvailable ? ("MySQL (" + MYSQL_URL + ")") : ("SQLite Embedded (" + SQLITE_URL + ")"));
                             connectionPool.offer(new PooledConnectionHolder(c, dbType));
                         }
@@ -419,7 +450,7 @@ public class DBConnection {
         for (Map.Entry<String, Boolean> entry : envStatus.entrySet()) {
             System.out.println("   - " + entry.getKey() + ": " + (entry.getValue() ? "EXISTS 🟢" : "NOT SET 🔴"));
         }
-        System.out.println("5. Target URL: " + rawUrl);
+        System.out.println("5. Target URL: " + maskedUrl);
         System.out.println("6. Attempting Connection & Executing SELECT 1...");
 
         if (driverLoaded) {
@@ -504,6 +535,9 @@ public class DBConnection {
     }
 
     public static Connection getMySQLConnection() throws SQLException {
+        if (MYSQL_URL == null) {
+            throw new SQLException("MySQL is not configured. Set MYSQL_URL, MYSQL_USER and MYSQL_PASS.");
+        }
         try {
             Class.forName("com.mysql.cj.jdbc.Driver");
             Connection conn = DriverManager.getConnection(MYSQL_URL, MYSQL_USER, MYSQL_PASS);
@@ -511,7 +545,7 @@ public class DBConnection {
             return wrapConnection(conn, "MySQL (" + MYSQL_URL + ")");
         } catch (Exception mysqlEx) {
             logSQLException(mysqlEx);
-            throw new SQLException("MySQL Connection Error (localhost:3306/niramaya_hospital): " + mysqlEx.getMessage(), mysqlEx);
+            throw new SQLException("MySQL Connection Error: " + mysqlEx.getMessage(), mysqlEx);
         }
     }
 
@@ -548,7 +582,7 @@ public class DBConnection {
 
         // 2. Open new raw connection if pool was empty
         Connection rawConn = createRawConnection();
-        String dbType = isPostgreSQLAvailable ? ("Neon PostgreSQL (" + POSTGRES_URL + ")") :
+        String dbType = isPostgreSQLAvailable ? "Neon PostgreSQL" :
                         (isMySQLAvailable ? ("MySQL (" + MYSQL_URL + ")") : ("SQLite Embedded (" + SQLITE_URL + ")"));
         PooledConnectionHolder newHolder = new PooledConnectionHolder(rawConn, dbType);
         return wrapConnection(newHolder);
@@ -572,26 +606,30 @@ public class DBConnection {
             }
         }
 
-        // 2. Try MySQL fallback
-        try {
-            Class.forName("com.mysql.cj.jdbc.Driver");
-            Connection conn = DriverManager.getConnection(MYSQL_URL, MYSQL_USER, MYSQL_PASS);
-            isMySQLAvailable = true;
-            return conn;
-        } catch (Exception mysqlEx) {
-            isMySQLAvailable = false;
-            // 3. Fall back gracefully to SQLite embedded database
+        // 2. Try MySQL fallback only when configured through environment variables
+        if (MYSQL_URL != null) {
             try {
-                Class.forName("org.sqlite.JDBC");
-                return DriverManager.getConnection(SQLITE_URL);
-            } catch (Exception sqliteEx) {
-                logSQLException(sqliteEx);
-                try {
-                    return DriverManager.getConnection("jdbc:sqlite::memory:");
-                } catch (Exception inMemEx) {
-                    logSQLException(inMemEx);
-                    throw new SQLException("Could not establish JDBC connection to Neon PostgreSQL / Fallback DB");
-                }
+                Class.forName("com.mysql.cj.jdbc.Driver");
+                Connection conn = DriverManager.getConnection(MYSQL_URL, MYSQL_USER, MYSQL_PASS);
+                isMySQLAvailable = true;
+                return conn;
+            } catch (Exception mysqlEx) {
+                isMySQLAvailable = false;
+                logSQLException(mysqlEx);
+            }
+        }
+
+        // 3. Fall back gracefully to SQLite embedded database
+        try {
+            Class.forName("org.sqlite.JDBC");
+            return DriverManager.getConnection(SQLITE_URL);
+        } catch (Exception sqliteEx) {
+            logSQLException(sqliteEx);
+            try {
+                return DriverManager.getConnection("jdbc:sqlite::memory:");
+            } catch (Exception inMemEx) {
+                logSQLException(inMemEx);
+                throw new SQLException("Could not establish JDBC connection to Neon PostgreSQL / Fallback DB");
             }
         }
     }

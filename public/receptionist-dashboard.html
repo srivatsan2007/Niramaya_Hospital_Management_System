@@ -1534,6 +1534,10 @@
         loadTotalPatientsStat()
       ]);
       updateDashboardStats();
+      if (!window.__docPollStarted) {
+        window.__docPollStarted = true;
+        setInterval(() => { loadDoctors(); loadDoctorAvailability(); }, 5000);
+      }
     }
 
     // =============================================================
@@ -1688,8 +1692,13 @@
     // =============================================================
     async function loadDoctors() {
       try {
-        const res = await fetch('/api/doctors');
-        allDoctors = await res.json();
+        const res = await fetch('/api/doctors?availableOnly=true');
+        const rawDocs = await res.json();
+        // ONLY online doctors who accept appointments (from database)
+        allDoctors = (Array.isArray(rawDocs) ? rawDocs : []).filter(d => {
+          const st = (d.status || d.availableStatus || '').toLowerCase();
+          return d.appointmentAvailable !== false && String(d.acceptAppointments || '').toLowerCase() !== 'no' && st.includes('online') && !st.includes('offline');
+        });
 
         // Populate dropdowns
         const docOpts = allDoctors.map(d => `<option value="${escapeHTML(d.doctorName || d.name)}">${escapeHTML(d.doctorName || d.name)} (${escapeHTML(d.department || d.specialization || d.category || 'General')})</option>`).join('');

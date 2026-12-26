@@ -3759,27 +3759,7 @@ BARCODE SYMBOL    : ||| | |||| | ||| |||| ${savedPatientId}
         });
       }
 
-      // Merge local live registry entries (takes precedence for instant status update)
-      localReg.forEach(lr => {
-        const key = getDoctorCanonicalKey(lr);
-        if (mergedDocsMap.has(key)) {
-          const ex = mergedDocsMap.get(key);
-          mergedDocsMap.set(key, {
-            ...ex,
-            ...lr,
-            days: lr.days || lr.workingDays || ex.days || ex.workingDays || 'Mon - Sat',
-            workingDays: lr.workingDays || lr.days || ex.workingDays || ex.days || 'Mon - Sat',
-            workingHours: lr.workingHours || ex.workingHours || '09:00 AM - 05:00 PM',
-            status: lr.status || ex.status,
-            availableStatus: lr.status || ex.availableStatus,
-            isAvailable: lr.isAvailable !== undefined ? lr.isAvailable : ex.appointmentAvailable,
-            acceptAppointments: lr.acceptAppointments || ex.acceptAppointments
-          });
-        } else {
-          mergedDocsMap.set(key, lr);
-        }
-      });
-
+      // Database is the only source for doctor online/offline status
       const combinedDocs = Array.from(mergedDocsMap.values());
 
       if (combinedDocs.length > 0) {
@@ -3965,15 +3945,11 @@ BARCODE SYMBOL    : ||| | |||| | ||| |||| ${savedPatientId}
         if (!docDept.includes(selDept) && !selDept.includes(docDept)) return false;
       }
 
-      // 2. Day & Availability Filter:
-      if (selectedBookingDay === 'today') {
-        // For Today: Only show doctors who are currently Online and on-duty / accepting appointments.
-        // A live online doctor is actively present and bookable today regardless of contract schedule.
-        if (!d.isAvailable) {
-          return false;
-        }
-      } else {
-        // For Tomorrow (Advance Booking): Show doctors scheduled to work on tomorrow's day of week
+      // 2. Offline doctors must not show. Only ONLINE doctors who accept appointments are listed.
+      if (!d.isAvailable) {
+        return false;
+      }
+      if (selectedBookingDay === 'tomorrow') {
         if (!isDoctorWorkingOnDay(d.days, selectedDateObj)) {
           return false;
         }
@@ -5863,12 +5839,15 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
 
       let allDoctorsMap = new Map();
 
-      // 1. Fetch live doctors from API (/api/doctors)
+      // Fetch ONLY online doctors from the database
       try {
-        const res = await fetch('/api/doctors');
+        const res = await fetch('/api/doctors?availableOnly=true');
         if (res.ok) {
           const apiDocs = await res.json();
           apiDocs.forEach(d => {
+            const st = (d.status || d.availableStatus || '').toLowerCase();
+            const online = d.appointmentAvailable !== false && String(d.acceptAppointments || '').toLowerCase() !== 'no' && st.includes('online') && !st.includes('offline');
+            if (!online) return;
             const name = d.doctorName || d.name || 'Dr. Doctor';
             const dept = d.category || d.department || d.specialization || 'General Medicine';
             const id = d.doctorId || d.id || ('DOC' + Math.floor(1000 + Math.random()*9000));
@@ -5877,50 +5856,16 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
         }
       } catch(e){}
 
-      // 2. Fetch doctors from local registry (niramaya_doctors_registry)
-      try {
-        const localReg = JSON.parse(localStorage.getItem('niramaya_doctors_registry') || '[]');
-        localReg.forEach(d => {
-          if (d.name) {
-            let name = d.name.startsWith('Dr.') ? d.name : 'Dr. ' + d.name;
-            const dept = d.dept || d.department || 'General Medicine';
-            const id = d.id || d.doctorId || ('DOC' + Math.floor(1000 + Math.random()*9000));
-            allDoctorsMap.set(name.toLowerCase(), { id, name, dept });
-          }
-        });
-      } catch(e){}
-
-      // 3. Fetch doctors from registered users (niramaya_registered_users)
-      try {
-        const users = JSON.parse(localStorage.getItem('niramaya_registered_users') || '[]');
-        users.forEach(u => {
-          if (u.role === 'doctor' || (u.email && u.email.endsWith('@doctor.in')) || (u.name && u.name.toLowerCase().startsWith('dr.'))) {
-            let name = u.name || u.email.split('@')[0];
-            if (!name.toLowerCase().startsWith('dr.')) name = 'Dr. ' + name;
-            const dept = u.department || u.dept || u.specialization || 'General Medicine';
-            const id = u.id || u.doctorId || ('DOC' + Math.floor(1000 + Math.random()*9000));
-            if (!allDoctorsMap.has(name.toLowerCase())) {
-              allDoctorsMap.set(name.toLowerCase(), { id, name, dept });
-            }
-          }
-        });
-      } catch(e){}
-
-      // 4. Also include activeDocsList if available
-      if (typeof activeDocsList !== 'undefined' && Array.isArray(activeDocsList)) {
-        activeDocsList.forEach(d => {
-          if (d.name && !allDoctorsMap.has(d.name.toLowerCase())) {
+      // Also include online doctors from the active patient cache
+      if (typeof activeDoctorsCache !== 'undefined' && Array.isArray(activeDoctorsCache)) {
+        activeDoctorsCache.forEach(d => {
+          if (d.name && d.isAvailable && !allDoctorsMap.has(d.name.toLowerCase())) {
             allDoctorsMap.set(d.name.toLowerCase(), { id: d.id, name: d.name, dept: d.dept || 'General Medicine' });
           }
         });
       }
 
-      // Convert Map to array and filter ONLY AVAILABLE ONLINE DOCTORS
-      let finalDocs = Array.from(allDoctorsMap.values()).filter(d => {
-        if (d.isAvailable !== undefined) return Boolean(d.isAvailable);
-        if (d.status) return d.status.toLowerCase().includes('online') || d.status.toLowerCase().includes('accept');
-        return true;
-      });
+      let finalDocs = Array.from(allDoctorsMap.values());
 
       if (finalDocs.length === 0) {
         selectDocEl.innerHTML = '<option value="" disabled selected>⚠️ No doctors currently online & accepting appointments</option>';

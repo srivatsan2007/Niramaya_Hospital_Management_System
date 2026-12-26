@@ -2924,44 +2924,15 @@
           if (res.ok) dbDocs = await res.json();
         } catch(e) {}
 
-        let localReg = [];
-        try { localReg = JSON.parse(localStorage.getItem('niramaya_doctors_registry') || '[]'); } catch(e){}
-
-        const merged = new Map();
-        if (Array.isArray(dbDocs)) {
-          dbDocs.forEach(d => {
-            const k = (d.doctorId || d.email || d.name || '').toLowerCase();
-            merged.set(k, d);
-          });
-        }
-
-        localReg.forEach(lr => {
-          const k = (lr.doctorId || lr.email || lr.name || '').toLowerCase();
-          if (merged.has(k)) {
-            const ex = merged.get(k);
-            merged.set(k, {
-              ...ex,
-              ...lr,
-              status: lr.status || ex.status,
-              availableStatus: lr.status || ex.availableStatus,
-              isAvailable: lr.isAvailable !== undefined ? lr.isAvailable : ex.appointmentAvailable,
-              acceptAppointments: lr.acceptAppointments || ex.acceptAppointments
-            });
-          } else {
-            merged.set(k, lr);
-          }
+        // Only ONLINE doctors who accept appointments are shown in the admin dashboard
+        const docs = (Array.isArray(dbDocs) ? dbDocs : []).filter(d => {
+          const st = (d.status || d.availableStatus || '').toLowerCase();
+          return d.appointmentAvailable !== false && String(d.acceptAppointments || '').toLowerCase() !== 'no' && st.includes('online') && !st.includes('offline');
         });
-
-        const docs = Array.from(merged.values());
         const tbody = document.getElementById("tbodyAdminLiveDoctors");
         const badge = document.getElementById("badgeOnlineDoctorsCount");
 
-        let onlineCount = 0;
-        docs.forEach(d => {
-          const st = (d.status || d.availableStatus || '').toLowerCase();
-          const isOnline = (d.isAvailable === true || st.includes('online')) && d.acceptAppointments !== 'No';
-          if (isOnline) onlineCount++;
-        });
+        const onlineCount = docs.length;
 
         if (badge) {
           badge.textContent = `${onlineCount} Online & Accepting`;
@@ -3050,12 +3021,14 @@
       }
       localStorage.setItem('niramaya_doctors_registry', JSON.stringify(localReg));
 
-      // 2. Call backend
-      fetch('/api/doctor/toggle-availability', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ doctorId: docId || email, status: newStatus, acceptAppointments: newAccept })
-      }).catch(e=>{});
+      // 2. Call backend first, then refresh from database
+      try {
+        await fetch('/api/doctor/toggle-availability', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ doctorId: docId || email, status: newStatus, acceptAppointments: newAccept })
+        });
+      } catch(e) {}
 
       // 3. Broadcast to all open tabs/portals
       try {

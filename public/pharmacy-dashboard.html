@@ -1830,38 +1830,10 @@
         if (res.ok) dbDocs = await res.json();
       } catch(e) {}
 
-      let localReg = [];
-      try { localReg = JSON.parse(localStorage.getItem('niramaya_doctors_registry') || '[]'); } catch(e){}
-
-      const merged = new Map();
-      if (Array.isArray(dbDocs)) {
-        dbDocs.forEach(d => {
-          const k = (d.doctorId || d.email || d.name || '').toLowerCase();
-          merged.set(k, d);
-        });
-      }
-
-      localReg.forEach(lr => {
-        const k = (lr.doctorId || lr.email || lr.name || '').toLowerCase();
-        if (merged.has(k)) {
-          const ex = merged.get(k);
-          merged.set(k, {
-            ...ex,
-            ...lr,
-            status: lr.status || ex.status,
-            availableStatus: lr.status || ex.availableStatus,
-            isAvailable: lr.isAvailable !== undefined ? lr.isAvailable : ex.appointmentAvailable,
-            acceptAppointments: lr.acceptAppointments || ex.acceptAppointments
-          });
-        } else {
-          merged.set(k, lr);
-        }
-      });
-
-      // STRICT REQUIREMENT: Doctor must be online AND accepting appointments
-      const availableDocs = Array.from(merged.values()).filter(d => {
+      // STRICT REQUIREMENT: Doctor must be online AND accepting appointments (source: database)
+      const availableDocs = (Array.isArray(dbDocs) ? dbDocs : []).filter(d => {
         const st = (d.status || d.availableStatus || '').toLowerCase();
-        return (d.isAvailable === true || st.includes('online')) && d.acceptAppointments !== 'No';
+        return d.appointmentAvailable !== false && String(d.acceptAppointments || '').toLowerCase() !== 'no' && st.includes('online') && !st.includes('offline');
       });
 
       const countText = document.getElementById('pharmOnlineDocsCountText');
@@ -1917,38 +1889,10 @@
       if (res.ok) dbDocs = await res.json();
     } catch(e) {}
 
-    let localReg = [];
-    try { localReg = JSON.parse(localStorage.getItem('niramaya_doctors_registry') || '[]'); } catch(e){}
-
-    const merged = new Map();
-    if (Array.isArray(dbDocs)) {
-      dbDocs.forEach(d => {
-        const k = (d.doctorId || d.email || d.name || '').toLowerCase();
-        merged.set(k, d);
-      });
-    }
-
-    localReg.forEach(lr => {
-      const k = (lr.doctorId || lr.email || lr.name || '').toLowerCase();
-      if (merged.has(k)) {
-        const ex = merged.get(k);
-        merged.set(k, {
-          ...ex,
-          ...lr,
-          status: lr.status || ex.status,
-          availableStatus: lr.status || ex.availableStatus,
-          isAvailable: lr.isAvailable !== undefined ? lr.isAvailable : ex.appointmentAvailable,
-          acceptAppointments: lr.acceptAppointments || ex.acceptAppointments
-        });
-      } else {
-        merged.set(k, lr);
-      }
-    });
-
-    // STRICT REQUIREMENT: Only currently available/online doctors should be shown in that dropdown menu!
-    const availableDocs = Array.from(merged.values()).filter(d => {
+    // STRICT REQUIREMENT: Only currently online doctors who accept appointments (source: database)
+    const availableDocs = (Array.isArray(dbDocs) ? dbDocs : []).filter(d => {
       const st = (d.status || d.availableStatus || '').toLowerCase();
-      return (d.isAvailable === true || st.includes('online')) && d.acceptAppointments !== 'No';
+      return d.appointmentAvailable !== false && String(d.acceptAppointments || '').toLowerCase() !== 'no' && st.includes('online') && !st.includes('offline');
     });
 
     let optionsHtml = '';

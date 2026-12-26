@@ -2154,9 +2154,10 @@ public class Server {
             StringBuilder sb = new StringBuilder("[");
             int count = 0;
             for (Doctor doc : allDocs) {
+                // Offline doctors must not show in the receptionist dashboard
+                if (!doctorDAO.isDoctorOnline(doc)) continue;
                 boolean worksToday = isDoctorScheduledOnDay(doc.getWorkingDays(), dow);
-                boolean isActive = doc.isAppointmentAvailable() && !"Offline".equalsIgnoreCase(doc.getAvailableStatus());
-                boolean isAvailable = worksToday && isActive;
+                boolean isAvailable = worksToday;
 
                 List<String> generatedSlots = generateSlotsForHours(doc.getWorkingHours());
 
