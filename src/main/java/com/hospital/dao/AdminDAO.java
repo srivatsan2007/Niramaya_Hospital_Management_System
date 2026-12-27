@@ -221,6 +221,8 @@ public class AdminDAO {
         if (!settings.containsKey("phone")) settings.put("phone", "+91 98765 43210");
         if (!settings.containsKey("email")) settings.put("email", "contact@niramaya.health");
         if (!settings.containsKey("gst_number")) settings.put("gst_number", "33AAAAA0000A1Z5");
+        if (!settings.containsKey("drug_license")) settings.put("drug_license", "");
+        if (!settings.containsKey("registration_number")) settings.put("registration_number", "");
         if (!settings.containsKey("working_hours")) settings.put("working_hours", "24 Hours / 7 Days");
         if (!settings.containsKey("emergency_contact")) settings.put("emergency_contact", "108 / 1800-425-0000");
 

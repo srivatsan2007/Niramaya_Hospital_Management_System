@@ -777,6 +777,20 @@
     let allBookings = [];
     let currentBooking = null;
 
+    // Hospital letterhead details come from the database settings.
+    let hospitalSettings = {};
+    let hospitalSettingsPromise = null;
+    function loadHospitalSettings() {
+      if (!hospitalSettingsPromise) {
+        hospitalSettingsPromise = fetch('/api/hospital/settings', { headers: { 'X-Niramaya-Portal': 'technician' } })
+          .then(r => r.ok ? r.json() : {})
+          .then(d => { hospitalSettings = d || {}; return hospitalSettings; })
+          .catch(() => ({}));
+      }
+      return hospitalSettingsPromise;
+    }
+    loadHospitalSettings();
+
     // All lab work comes from the server database only.
     async function fetchBookings() {
       let apiBookings = [];
@@ -1952,7 +1966,14 @@
       }).join('');
     }
 
-    function printLabInvoiceReceipt(invNo) {
+    async function printLabInvoiceReceipt(invNo) {
+      const hs = await loadHospitalSettings();
+      const labHospitalName = hs.hospital_name || 'Niramaya Hospitals';
+      const labRegLine = [
+        hs.gst_number ? 'GSTIN: ' + hs.gst_number : '',
+        hs.address || ''
+      ].filter(Boolean).join(' · ');
+
       let invoices = [];
       try { invoices = JSON.parse(localStorage.getItem('niramaya_lab_invoices') || '[]'); } catch(e){}
 
@@ -1977,9 +1998,9 @@
         <div style="font-family:'Segoe UI',sans-serif; color:#0F172A; max-width:650px; margin:auto;">
           <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid var(--primary); padding-bottom:12px; margin-bottom:16px;">
             <div>
-              <h2 style="margin:0; color:var(--primary); font-family:'Sora';">Niramaya Hospitals</h2>
+              <h2 style="margin:0; color:var(--primary); font-family:'Sora';">${labHospitalName}</h2>
               <p style="margin:2px 0 0 0; font-size:0.8rem; color:#64748B;">Central Clinical Diagnostics & Pathology Laboratory</p>
-              <p style="margin:2px 0 0 0; font-size:0.75rem; color:#64748B;">GSTIN: 29AAAAA0000A1Z5 · Bengaluru, India</p>
+              ${labRegLine ? `<p style="margin:2px 0 0 0; font-size:0.75rem; color:#64748B;">${labRegLine}</p>` : ''}
             </div>
             <div style="text-align:right;">
               <div style="font-size:1.1rem; font-weight:800; color:var(--primary);">TAX INVOICE / CASH BILL</div>

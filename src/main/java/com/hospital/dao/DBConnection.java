@@ -1219,6 +1219,8 @@ public class DBConnection {
                             "('phone', '+91 98765 43210'), " +
                             "('email', 'contact@niramaya.health'), " +
                             "('gst_number', '33AAAAA0000A1Z5'), " +
+                            "('drug_license', ''), " +
+                            "('registration_number', ''), " +
                             "('working_hours', '24 Hours / 7 Days'), " +
                             "('emergency_contact', '108 / 1800-425-0000') ON CONFLICT (setting_key) DO NOTHING;");
                 } else {
@@ -1229,6 +1231,8 @@ public class DBConnection {
                             "('phone', '+91 98765 43210'), " +
                             "('email', 'contact@niramaya.health'), " +
                             "('gst_number', '33AAAAA0000A1Z5'), " +
+                            "('drug_license', ''), " +
+                            "('registration_number', ''), " +
                             "('working_hours', '24 Hours / 7 Days'), " +
                             "('emergency_contact', '108 / 1800-425-0000');");
                 }

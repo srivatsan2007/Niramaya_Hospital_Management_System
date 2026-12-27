@@ -1050,6 +1050,20 @@
   let allOrders = [];
   let allMedicines = [];
 
+  // Hospital letterhead details come from the database settings.
+  let hospitalSettings = {};
+  let hospitalSettingsPromise = null;
+  function loadHospitalSettings() {
+    if (!hospitalSettingsPromise) {
+      hospitalSettingsPromise = fetch('/api/hospital/settings', { headers: { 'X-Niramaya-Portal': 'pharmacy' } })
+        .then(r => r.ok ? r.json() : {})
+        .then(d => { hospitalSettings = d || {}; return hospitalSettings; })
+        .catch(() => ({}));
+    }
+    return hospitalSettingsPromise;
+  }
+  loadHospitalSettings();
+
   window.addEventListener('DOMContentLoaded', () => {
     // Sanitize and migrate any stale mock invoices or placeholder names
     try {
@@ -3053,13 +3067,21 @@
       inv.items = getRealMedicineItemsForTotal(inv.totalAmount, inv.items);
     }
 
+    const hs = await loadHospitalSettings();
+    const pharmHospitalName = hs.hospital_name || 'Niramaya Hospitals';
+    const pharmRegLine = [
+      hs.drug_license ? 'DL No: ' + hs.drug_license : '',
+      hs.gst_number ? 'GSTIN: ' + hs.gst_number : '',
+      hs.address || ''
+    ].filter(Boolean).join(' · ');
+
     const receiptHtml = `
       <div style="font-family:'Segoe UI',sans-serif; color:#0F172A; max-width:650px; margin:auto;">
         <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid var(--pharm-emerald); padding-bottom:12px; margin-bottom:16px;">
           <div>
-            <h2 style="margin:0; color:var(--pharm-navy); font-family:'Sora';">Niramaya Hospitals</h2>
+            <h2 style="margin:0; color:var(--pharm-navy); font-family:'Sora';">${pharmHospitalName}</h2>
             <p style="margin:2px 0 0 0; font-size:0.8rem; color:#64748B;">Central Automated Inpatient & Outpatient Pharmacy</p>
-            <p style="margin:2px 0 0 0; font-size:0.75rem; color:#64748B;">DL No: KA-BLR-PH-2024-9812 · GSTIN: 29AAAAA0000A1Z5</p>
+            ${pharmRegLine ? `<p style="margin:2px 0 0 0; font-size:0.75rem; color:#64748B;">${pharmRegLine}</p>` : ''}
           </div>
           <div style="text-align:right;">
             <div style="font-size:1.1rem; font-weight:800; color:var(--pharm-emerald);">PHARMACY RETAIL BILL</div>

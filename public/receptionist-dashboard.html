@@ -1356,9 +1356,10 @@
       </div>
       <div class="modal-body" id="printArea">
         <div style="text-align:center; border-bottom:2px dashed #CBD5E1; padding-bottom:14px; margin-bottom:16px;">
-          <h2 style="font-family:'Sora'; color:#0F2A4A; font-size:1.4rem; margin-bottom:4px;">NIRAMAYA HOSPITALS</h2>
+          <h2 id="rcptHospitalName" style="font-family:'Sora'; color:#0F2A4A; font-size:1.4rem; margin-bottom:4px;">NIRAMAYA HOSPITALS</h2>
           <p style="font-size:0.75rem; color:#64748B;">Multi-Specialty Smart Healthcare & Research Center</p>
-          <p style="font-size:0.72rem; color:#64748B;">GSTIN: 33AAACN1234F1Z5 | Reg: NH/2026/TN-0842</p>
+          <p id="rcptHospitalAddress" style="font-size:0.72rem; color:#64748B;"></p>
+          <p id="rcptHospitalReg" style="font-size:0.72rem; color:#64748B;"></p>
           <p style="font-size:0.75rem; font-weight:700; margin-top:6px; color:#0A7A70;">OFFICIAL OUTPATIENT RECEIPT & SLIP</p>
         </div>
 
@@ -1428,6 +1429,20 @@
     let currentIpdBlock = 'ALL';
     let currentReceptionistName = sessionStorage.getItem('niramaya_name') || 'Ramesh Verma';
     let currentReceptionistEmail = sessionStorage.getItem('niramaya_email') || 'reception@niramaya.health';
+
+    // Hospital letterhead details come from the database settings.
+    let hospitalSettings = {};
+    let hospitalSettingsPromise = null;
+    function loadHospitalSettings() {
+      if (!hospitalSettingsPromise) {
+        hospitalSettingsPromise = fetch('/api/hospital/settings', { headers: { 'X-Niramaya-Portal': 'receptionist' } })
+          .then(r => r.ok ? r.json() : {})
+          .then(d => { hospitalSettings = d || {}; return hospitalSettings; })
+          .catch(() => ({}));
+      }
+      return hospitalSettingsPromise;
+    }
+    loadHospitalSettings();
 
     // Broadcast Channels for Real-time Synchronization
     let ipdSyncChannel = null;
@@ -2243,7 +2258,24 @@
       });
     }
 
-    function showReceiptSlip(data) {
+    async function showReceiptSlip(data) {
+      const hs = await loadHospitalSettings();
+      const nameEl = document.getElementById('rcptHospitalName');
+      if (nameEl) nameEl.textContent = hs.hospital_name || 'NIRAMAYA HOSPITALS';
+      const addrEl = document.getElementById('rcptHospitalAddress');
+      if (addrEl) {
+        addrEl.textContent = hs.address || '';
+        addrEl.style.display = hs.address ? '' : 'none';
+      }
+      const regEl = document.getElementById('rcptHospitalReg');
+      if (regEl) {
+        const regParts = [];
+        if (hs.gst_number) regParts.push('GSTIN: ' + hs.gst_number);
+        if (hs.registration_number) regParts.push('Reg: ' + hs.registration_number);
+        regEl.textContent = regParts.join(' | ');
+        regEl.style.display = regParts.length ? '' : 'none';
+      }
+
       document.getElementById('rcptNo').textContent = data.receiptNo;
       document.getElementById('rcptDate').textContent = new Date().toLocaleDateString('en-IN');
       document.getElementById('rcptToken').textContent = data.token;

@@ -1415,22 +1415,22 @@
     <div id="payDetailsBox" style="background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:16px;">
       <div id="viewPayUpi">
         <label style="display:block; font-size:0.75rem; font-weight:700; margin-bottom:4px;">Enter UPI ID / VPA:</label>
-        <input type="text" id="inputUpiId" placeholder="e.g. mobile@upi or name@okaxis" value="patient@upi" style="width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--line); font-size:0.85rem;">
+        <input type="text" id="inputUpiId" placeholder="e.g. mobile@upi or name@okaxis" style="width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--line); font-size:0.85rem;">
       </div>
 
       <div id="viewPayCard" style="display:none;">
         <div style="margin-bottom:8px;">
           <label style="display:block; font-size:0.75rem; font-weight:700; margin-bottom:4px;">Card Number:</label>
-          <input type="text" placeholder="4532 •••• •••• 8821" value="4532 9102 8821 3491" style="width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--line); font-size:0.85rem;">
+          <input type="text" placeholder="Card number" style="width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--line); font-size:0.85rem;">
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
           <div>
             <label style="display:block; font-size:0.75rem; font-weight:700; margin-bottom:4px;">Expiry (MM/YY):</label>
-            <input type="text" placeholder="08/28" value="11/28" style="width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--line); font-size:0.85rem;">
+            <input type="text" placeholder="MM/YY" style="width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--line); font-size:0.85rem;">
           </div>
           <div>
             <label style="display:block; font-size:0.75rem; font-weight:700; margin-bottom:4px;">CVV:</label>
-            <input type="password" placeholder="•••" value="882" style="width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--line); font-size:0.85rem;">
+            <input type="password" placeholder="CVV" style="width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--line); font-size:0.85rem;">
           </div>
         </div>
       </div>
@@ -1471,12 +1471,12 @@
       <div style="text-align:center; margin-bottom:14px; border-bottom:2px double #222; padding-bottom:14px;">
         <div style="display:flex; justify-content:center; align-items:center; gap:10px; margin-bottom:6px;">
           <img src="assets/logo.png" alt="Hospital Logo" style="height:42px; width:auto;" onerror="this.style.display='none'">
-          <h2 style="font-size:1.4rem; margin:0; font-weight:800; font-family:'Sora'; color:#0F2A4A; letter-spacing:1px;">NIRAMAYA HOSPITALS</h2>
+          <h2 id="invHospitalName" style="font-size:1.4rem; margin:0; font-weight:800; font-family:'Sora'; color:#0F2A4A; letter-spacing:1px;">NIRAMAYA HOSPITALS</h2>
         </div>
         <div style="font-size:0.82rem; color:#444; font-weight:600;">Excellence in Healthcare</div>
-        <div style="font-size:0.78rem; color:#555;">No. 25, Anna Salai, Chennai - 600002</div>
-        <div style="font-size:0.78rem; color:#555;">📞 +91 98765 43210 | ✉ info@niramayahospital.com</div>
-        <div style="font-size:0.78rem; font-weight:700; color:#222; margin-top:2px;">GSTIN : 33ABCDE1234F1Z5</div>
+        <div id="invAddress" style="font-size:0.78rem; color:#555;"></div>
+        <div id="invContact" style="font-size:0.78rem; color:#555;"></div>
+        <div id="invGst" style="font-size:0.78rem; font-weight:700; color:#222; margin-top:2px;"></div>
       </div>
 
       <!-- TITLE -->
@@ -2447,6 +2447,20 @@
 
   let savedEmail = currentUserProfile.email || currentUserEmail;
   let savedPhone = currentUserProfile.phone || sessionStorage.getItem('niramaya_phone') || '+91 98765 43210';
+
+  // Hospital letterhead details come from the database settings.
+  let hospitalSettings = {};
+  let hospitalSettingsPromise = null;
+  function loadHospitalSettings() {
+    if (!hospitalSettingsPromise) {
+      hospitalSettingsPromise = fetch('/api/hospital/settings', { headers: { 'X-Niramaya-Portal': 'patient' } })
+        .then(r => r.ok ? r.json() : {})
+        .then(d => { hospitalSettings = d || {}; return hospitalSettings; })
+        .catch(() => ({}));
+    }
+    return hospitalSettingsPromise;
+  }
+  loadHospitalSettings();
   let savedAge = currentUserProfile.age || sessionStorage.getItem('niramaya_age') || '25';
   let savedGender = currentUserProfile.gender || sessionStorage.getItem('niramaya_gender') || 'Male';
   let savedBlood = currentUserProfile.blood || sessionStorage.getItem('niramaya_blood') || 'O+';
@@ -4441,7 +4455,7 @@ BARCODE SYMBOL    : ||| | |||| | ||| |||| ${savedPatientId}
   }
 
   // Open Invoice / Tax Receipt Modal
-  function openInvoiceModal(b) {
+  async function openInvoiceModal(b) {
     if (!b) return;
 
     const isPaid = (b.paymentStatus || '').toLowerCase().includes('paid') 
@@ -4454,6 +4468,22 @@ BARCODE SYMBOL    : ||| | |||| | ||| |||| ${savedPatientId}
       showToast('⚠️ Official Receipt is LOCKED. Please pay at the hospital counter. Once verified by reception, your official printable tax invoice will unlock.');
       return;
     }
+
+    await loadHospitalSettings();
+    const hs = hospitalSettings || {};
+    const setReceiptText = (id, text) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = text || '';
+      el.style.display = text ? '' : 'none';
+    };
+    setReceiptText('invHospitalName', hs.hospital_name || 'Niramaya Hospitals');
+    setReceiptText('invAddress', hs.address || '');
+    const contactParts = [];
+    if (hs.phone) contactParts.push('📞 ' + hs.phone);
+    if (hs.email) contactParts.push('✉ ' + hs.email);
+    setReceiptText('invContact', contactParts.join(' | '));
+    setReceiptText('invGst', hs.gst_number ? 'GSTIN : ' + hs.gst_number : '');
 
     document.getElementById('invNo').textContent = 'INV-2026' + String(Math.abs(hashCode(b.token || 'TK101'))).substring(0, 4);
     document.getElementById('invDate').textContent = b.date || 'Today';

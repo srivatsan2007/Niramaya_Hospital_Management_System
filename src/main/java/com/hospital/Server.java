@@ -520,6 +520,7 @@ public class Server {
         addRoute(server, "/api/account/settings", new AccountSettingsHandler());
         addRoute(server, "/api/admin/departments", new AdminDepartmentsHandler());
         addRoute(server, "/api/admin/settings", new AdminSettingsHandler());
+        addRoute(server, "/api/hospital/settings", new HospitalSettingsHandler());
         addRoute(server, "/api/admin/notifications", new AdminNotificationsHandler());
         addRoute(server, "/api/admin/counter-payments", new AdminCounterPaymentsHandler());
         addRoute(server, "/api/admin/mark-appointment-paid", new AdminMarkAppointmentPaidHandler());
@@ -4551,21 +4552,37 @@ public class Server {
         }
     }
 
+    private static String hospitalSettingsJson(Map<String, String> settings) {
+        StringBuilder json = new StringBuilder("{");
+        int idx = 0;
+        for (Map.Entry<String, String> entry : settings.entrySet()) {
+            json.append("\"").append(escape(entry.getKey())).append("\":\"")
+                    .append(escape(entry.getValue() == null ? "" : entry.getValue())).append("\"");
+            if (++idx < settings.size())
+                json.append(",");
+        }
+        json.append("}");
+        return json.toString();
+    }
+
+    // Read-only hospital settings for signed-in portals (receipt headers, letterheads).
+    static class HospitalSettingsHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
+                return;
+            }
+            send(exchange, 200, "application/json", hospitalSettingsJson(adminDAO.getHospitalSettings()));
+        }
+    }
+
     static class AdminSettingsHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
             if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
                 Map<String, String> settings = adminDAO.getHospitalSettings();
-                StringBuilder json = new StringBuilder("{");
-                int idx = 0;
-                for (Map.Entry<String, String> entry : settings.entrySet()) {
-                    json.append("\"").append(escape(entry.getKey())).append("\":\"").append(escape(entry.getValue()))
-                            .append("\"");
-                    if (++idx < settings.size())
-                        json.append(",");
-                }
-                json.append("}");
-                send(exchange, 200, "application/json", json.toString());
+                send(exchange, 200, "application/json", hospitalSettingsJson(settings));
             } else if ("POST".equalsIgnoreCase(exchange.getRequestMethod())) {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 Map<String, String> data = parseJsonFlat(body);
