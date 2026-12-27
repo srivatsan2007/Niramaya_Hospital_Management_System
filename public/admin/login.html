@@ -13,7 +13,7 @@
     <div class="auth-visual">
       <a href="/" class="auth-brand">
         <img src="/assets/logo.png" alt="Niramaya">
-        <span style="font-family:'Sora'; font-weight:700; font-size:1.1rem;">Niramaya</span>
+        <span data-hospital="name" style="font-family:'Sora'; font-weight:700; font-size:1.1rem;">Niramaya</span>
       </a>
       <div class="auth-quote">
         <h2>"One secure workspace for every hospital team."</h2>
@@ -32,13 +32,13 @@
         <div class="portal-header">
           <img src="/assets/logo.png" alt="Niramaya Smart Hospital logo">
           <div>
-            <span class="portal-brand-name">Niramaya</span>
+            <span class="portal-brand-name" data-hospital="name">Niramaya</span>
             <span class="portal-brand-tag">Smart Hospital System</span>
           </div>
         </div>
 
         <span class="portal-chip admin">Administration Portal</span>
-        <h1>Welcome to Niramaya Administration Portal</h1>
+        <h1>Welcome to <span data-hospital="name">Niramaya</span> Administration Portal</h1>
         <p class="sub">Secure access for doctors, nurses, laboratory staff, pharmacy staff, receptionists and administrators.</p>
 
         <div class="alert alert-error" id="authError" role="alert" aria-live="polite"></div>
@@ -241,5 +241,6 @@
       });
     })();
   </script>
+  <script src="/assets/js/hospital-settings.js"></script>
 </body>
 </html>

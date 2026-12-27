@@ -258,6 +258,7 @@ public class Server {
             case "/api/forgot-password":
             case "/api/reset-password":
             case "/api/contact/submit":
+            case "/api/public/settings":
                 return true;
             default:
                 return false;
@@ -333,6 +334,8 @@ public class Server {
         if (path.startsWith("/api/admin/")) {
             return r.equals("receptionist") && path.equals("/api/admin/mark-appointment-paid");
         }
+        if (path.equals("/api/ipd/add-floor") || path.equals("/api/ipd/add-room")) return r.equals("admin");
+        if (path.equals("/api/lab/pos-booking")) return r.equals("technician");
         if (path.startsWith("/api/nurse/")) return r.equals("nurse");
         if (path.startsWith("/api/doctor/")) {
             if (path.equals("/api/doctor/availability")) return true;
@@ -349,6 +352,7 @@ public class Server {
                 case "/api/pharmacy/generate-bill":
                 case "/api/pharmacy/set-price":
                 case "/api/pharmacy/notifications":
+                case "/api/pharmacy/pos-sale":
                     return r.equals("pharmacy");
                 default:
                     return true;
@@ -521,6 +525,7 @@ public class Server {
         addRoute(server, "/api/admin/departments", new AdminDepartmentsHandler());
         addRoute(server, "/api/admin/settings", new AdminSettingsHandler());
         addRoute(server, "/api/hospital/settings", new HospitalSettingsHandler());
+        addRoute(server, "/api/public/settings", new PublicSettingsHandler());
         addRoute(server, "/api/admin/notifications", new AdminNotificationsHandler());
         addRoute(server, "/api/admin/counter-payments", new AdminCounterPaymentsHandler());
         addRoute(server, "/api/admin/mark-appointment-paid", new AdminMarkAppointmentPaidHandler());
@@ -603,6 +608,8 @@ public class Server {
         addRoute(server, "/api/ipd/beds", new IpdBedsHandler());
         addRoute(server, "/api/ipd/admissions", new IpdAdmissionsHandler());
         addRoute(server, "/api/ipd/discharge", new IpdDischargeHandler());
+        addRoute(server, "/api/ipd/add-floor", new IpdAddFloorHandler());
+        addRoute(server, "/api/ipd/add-room", new IpdAddRoomHandler());
 
         // Smart Queue Prediction APIs
         addRoute(server, "/api/queue/overview", new QueueOverviewHandler());
@@ -624,6 +631,8 @@ public class Server {
         addRoute(server, "/api/documents/lab-report", new DocumentHandler("lab"));
         addRoute(server, "/api/documents/pharmacy-invoice", new DocumentHandler("invoice"));
         addRoute(server, "/api/documents/prescription", new DocumentHandler("prescription"));
+        addRoute(server, "/api/lab/pos-booking", new LabPosBookingHandler());
+        addRoute(server, "/api/pharmacy/pos-sale", new PharmacyPosSaleHandler());
 
 
         // Seed initial demo Pharmacy Orders if empty
@@ -2644,7 +2653,9 @@ public class Server {
                 for (int i = 0; i < list.size(); i++) {
                     PharmacyOrder o = list.get(i);
                     String pName = "";
-                    if (o.getPatientId() != null) {
+                    if (o.isWalkin() && !o.getCustomerName().isEmpty()) {
+                        pName = o.getCustomerName();
+                    } else if (o.getPatientId() != null) {
                         try {
                             com.hospital.model.Patient pt = patientDAO.getPatientById(o.getPatientId());
                             if (pt != null && pt.getName() != null) pName = pt.getName();
@@ -2662,9 +2673,9 @@ public class Server {
                     if (dName.isEmpty()) dName = o.getDoctorId() != null ? o.getDoctorId() : "Attending Physician";
 
                     sb.append(String.format(
-                            "{\"orderId\":\"%s\",\"pharmacyToken\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"doctorId\":\"%s\",\"doctorName\":\"%s\",\"prescriptionId\":\"%s\",\"appointmentId\":\"%s\",\"totalAmount\":%.2f,\"paymentStatus\":\"%s\",\"orderStatus\":\"%s\",\"paymentMethod\":\"%s\",\"transactionId\":\"%s\",\"orderDate\":\"%s\"}",
+                            "{\"orderId\":\"%s\",\"pharmacyToken\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"customerName\":\"%s\",\"customerPhone\":\"%s\",\"isWalkin\":%b,\"doctorId\":\"%s\",\"doctorName\":\"%s\",\"prescriptionId\":\"%s\",\"appointmentId\":\"%s\",\"totalAmount\":%.2f,\"paymentStatus\":\"%s\",\"orderStatus\":\"%s\",\"paymentMethod\":\"%s\",\"transactionId\":\"%s\",\"orderDate\":\"%s\"}",
                             escape(o.getOrderId()), escape(o.getPharmacyToken()), escape(o.getPatientId()), escape(pName),
-                            escape(o.getDoctorId()), escape(dName),
+                            escape(o.getCustomerName()), escape(o.getCustomerPhone()), o.isWalkin(), escape(o.getDoctorId()), escape(dName),
                             escape(o.getPrescriptionId()), escape(o.getAppointmentId()), o.getTotalAmount(),
                             escape(o.getPaymentStatus()), escape(o.getOrderStatus()), escape(o.getPaymentMethod()),
                             escape(o.getTransactionId()), escape(o.getOrderDate())));
@@ -2721,6 +2732,78 @@ public class Server {
                         ok, orderId, phaToken, totalAmount
                 ));
             }
+        }
+    }
+
+    // POST /api/pharmacy/pos-sale - walk-in pharmacy customer (no patient ID needed)
+    static class PharmacyPosSaleHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
+                return;
+            }
+            Map<String, String> f = parseJsonFlat(readRequestBodyStr(exchange));
+            String customerName = f.getOrDefault("customerName", "").trim();
+            String customerPhone = f.getOrDefault("customerPhone", "").trim();
+            String paymentMethod = f.getOrDefault("paymentMethod", "Cash").trim();
+            String itemsPayload = f.getOrDefault("itemsPayload", "").trim();
+            if (customerName.isEmpty() || customerPhone.isEmpty() || itemsPayload.isEmpty()) {
+                send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"Customer name, mobile number and at least one medicine are required\"}");
+                return;
+            }
+            String orderId = "ORD-" + (100000 + new Random().nextInt(900000));
+            String phaToken = "PHA-2026-" + (10000 + new Random().nextInt(90000));
+            String nowStr = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+            String txnId = f.getOrDefault("transactionId", "POS" + System.currentTimeMillis());
+
+            List<PharmacyOrderItem> items = new ArrayList<>();
+            double total = 0.0;
+            int idx = 0;
+            for (String row : itemsPayload.split(";")) {
+                if (row.trim().isEmpty()) continue;
+                String[] parts = row.split("\\|", -1);
+                if (parts.length < 4) continue;
+                String medId = URLDecoder.decode(parts[0], StandardCharsets.UTF_8.name()).trim();
+                String medName = URLDecoder.decode(parts[1], StandardCharsets.UTF_8.name()).trim();
+                int qty = tryParseInt(URLDecoder.decode(parts[2], StandardCharsets.UTF_8.name()).trim(), 1);
+                double unitPrice = tryParseDouble(URLDecoder.decode(parts[3], StandardCharsets.UTF_8.name()).trim(), 0.0);
+                Medicine med = null;
+                if (!medId.isEmpty()) {
+                    try { med = medicineDAO.getMedicineById(medId); } catch (Exception ignored) {}
+                }
+                if (med == null && !medName.isEmpty()) {
+                    try { med = medicineDAO.getMedicineByName(medName); } catch (Exception ignored) {}
+                }
+                if (med != null) {
+                    if (medName.isEmpty()) medName = med.getMedicineName();
+                    if (unitPrice <= 0) unitPrice = med.getUnitPrice();
+                }
+                if (medName.isEmpty() || qty <= 0 || unitPrice < 0) continue;
+                if (unitPrice <= 0) continue;
+                double subtotal = unitPrice * qty;
+                total += subtotal;
+                String strength = med != null && med.getStrength() != null && !med.getStrength().isEmpty() ? med.getStrength() : "Standard";
+                items.add(new PharmacyOrderItem("ITEM-" + System.nanoTime() + "-" + (idx++), orderId, medId,
+                        medName, strength, "POS Sale", 0, 0, 0, "", qty, unitPrice, subtotal, "Inventory"));
+            }
+            if (items.isEmpty() || total <= 0) {
+                send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"Add at least one medicine with a valid price\"}");
+                return;
+            }
+            PharmacyOrder order = new PharmacyOrder(orderId, phaToken, "WALKIN", "Walk-in Customer", "POS", "POS", total, "Paid", "Payment Completed", paymentMethod, txnId, nowStr);
+            order.setCustomerName(customerName);
+            order.setCustomerPhone(customerPhone);
+            order.setWalkin(true);
+            boolean ok = pharmacyOrderDAO.createOrder(order, items);
+            if (!ok) {
+                send(exchange, 500, "application/json", "{\"success\":false,\"message\":\"Could not save walk-in sale\"}");
+                return;
+            }
+            boolean dispensed = pharmacyOrderDAO.markOrderCompleted(orderId);
+            send(exchange, 200, "application/json", String.format(
+                    "{\"success\":true,\"orderId\":\"%s\",\"pharmacyToken\":\"%s\",\"totalAmount\":%.2f,\"transactionId\":\"%s\",\"stockDeducted\":%b,\"message\":\"Walk-in sale saved successfully\"}",
+                    escape(orderId), escape(phaToken), total, escape(txnId), dispensed));
         }
     }
 
@@ -3498,6 +3581,55 @@ public class Server {
             send(exchange, 200, "application/json", String.format(
                     "{\"success\":true,\"bookingId\":\"%s\",\"paymentId\":\"%s\",\"transactionId\":\"%s\",\"paymentStatus\":\"Paid\"}",
                     escape(bookingId), escape(payId), escape(txnId)));
+        }
+    }
+
+    // POST /api/lab/pos-booking - walk-in lab customer (no patient ID needed)
+    static class LabPosBookingHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
+                return;
+            }
+            Map<String, String> f = parseJsonFlat(readRequestBodyStr(exchange));
+            String customerName = f.getOrDefault("customerName", "").trim();
+            String customerPhone = f.getOrDefault("customerPhone", "").trim();
+            String testName = f.getOrDefault("testName", "").trim();
+            if (customerName.isEmpty() || customerPhone.isEmpty() || testName.isEmpty()) {
+                send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"Customer name, mobile number and test name are required\"}");
+                return;
+            }
+            double amount = tryParseDouble(f.getOrDefault("amount", "0"), 0.0);
+            if (amount < 0) amount = 0;
+            String paymentMethod = f.getOrDefault("paymentMethod", "Cash").trim();
+            String age = f.getOrDefault("patientAge", "").trim();
+            String gender = f.getOrDefault("patientGender", "").trim();
+            String bookingId = "LAB-" + (100000 + new Random().nextInt(900000));
+            String date = new SimpleDateFormat("yyyy-MM-dd").format(new Date());
+            String time = new SimpleDateFormat("hh:mm a").format(new Date());
+            String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date());
+            String payStatus = amount > 0 ? "Paid" : "Unpaid";
+            String txnId = f.getOrDefault("transactionId", "POS" + System.currentTimeMillis());
+
+            LabBooking booking = new LabBooking(bookingId, "WALKIN", customerName, age, gender, "", "Walk-in / Self", "Diagnostics", "POS", testName, date, time, "Pending", payStatus, now);
+            booking.setPatientPhone(customerPhone);
+            booking.setWalkin(true);
+            booking.setAmount(amount);
+            booking.setPaymentMethod(paymentMethod);
+            boolean ok = labBookingDAO.createBooking(booking);
+            if (!ok) {
+                send(exchange, 500, "application/json", "{\"success\":false,\"message\":\"Could not save walk-in lab booking\"}");
+                return;
+            }
+            String payId = "";
+            if (amount > 0) {
+                payId = "PAY-" + (100000 + new Random().nextInt(900000));
+                labPaymentDAO.createPayment(new LabPayment(payId, bookingId, "WALKIN", amount, paymentMethod, txnId, "Success", now));
+            }
+            send(exchange, 200, "application/json", String.format(
+                    "{\"success\":true,\"bookingId\":\"%s\",\"paymentId\":\"%s\",\"transactionId\":\"%s\",\"amount\":%.2f,\"paymentStatus\":\"%s\",\"message\":\"Walk-in lab booking saved successfully\"}",
+                    escape(bookingId), escape(payId), escape(txnId), amount, escape(payStatus)));
         }
     }
 
@@ -4567,6 +4699,17 @@ public class Server {
 
     // Read-only hospital settings for signed-in portals (receipt headers, letterheads).
     static class HospitalSettingsHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
+                return;
+            }
+            send(exchange, 200, "application/json", hospitalSettingsJson(adminDAO.getHospitalSettings()));
+        }
+    }
+
+    static class PublicSettingsHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
             if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
@@ -6196,8 +6339,9 @@ public class Server {
             if (dept.isEmpty()) dept = "General Medicine";
 
             sb.append(String.format(
-                "{\"bookingId\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"patientAge\":\"%s\",\"patientGender\":\"%s\",\"doctorId\":\"%s\",\"doctorName\":\"%s\",\"department\":\"%s\",\"prescriptionId\":\"%s\",\"testName\":\"%s\",\"bookingDate\":\"%s\",\"bookingTime\":\"%s\",\"status\":\"%s\",\"paymentStatus\":\"%s\",\"createdAt\":\"%s\"}",
+                "{\"bookingId\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"patientAge\":\"%s\",\"patientGender\":\"%s\",\"patientPhone\":\"%s\",\"isWalkin\":%b,\"amount\":%.2f,\"paymentMethod\":\"%s\",\"doctorId\":\"%s\",\"doctorName\":\"%s\",\"department\":\"%s\",\"prescriptionId\":\"%s\",\"testName\":\"%s\",\"bookingDate\":\"%s\",\"bookingTime\":\"%s\",\"status\":\"%s\",\"paymentStatus\":\"%s\",\"createdAt\":\"%s\"}",
                 escape(b.getBookingId()), escape(b.getPatientId()), escape(pName), escape(pAge), escape(pGender),
+                escape(b.getPatientPhone()), b.isWalkin(), b.getAmount(), escape(b.getPaymentMethod()),
                 escape(b.getDoctorId()), escape(dName), escape(dept), escape(b.getPrescriptionId()),
                 escape(b.getTestName()), escape(b.getBookingDate()), escape(b.getBookingTime()), escape(b.getStatus()),
                 escape(b.getPaymentStatus()), escape(b.getCreatedAt())
@@ -6213,7 +6357,9 @@ public class Server {
         for (int i = 0; i < list.size(); i++) {
             PharmacyOrder p = list.get(i);
             String pName = "";
-            if (p.getPatientId() != null) {
+            if (p.isWalkin() && !p.getCustomerName().isEmpty()) {
+                pName = p.getCustomerName();
+            } else if (p.getPatientId() != null) {
                 try {
                     com.hospital.model.Patient pt = patientDAO.getPatientById(p.getPatientId());
                     if (pt != null && pt.getName() != null) pName = pt.getName();
@@ -6231,8 +6377,8 @@ public class Server {
             if (dName.isEmpty()) dName = p.getDoctorId() != null ? p.getDoctorId() : "Attending Physician";
 
             sb.append(String.format(
-                "{\"orderId\":\"%s\",\"pharmacyToken\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"doctorId\":\"%s\",\"doctorName\":\"%s\",\"prescriptionId\":\"%s\",\"appointmentId\":\"%s\",\"totalAmount\":%.2f,\"paymentStatus\":\"%s\",\"orderStatus\":\"%s\",\"paymentMethod\":\"%s\",\"transactionId\":\"%s\",\"orderDate\":\"%s\"}",
-                escape(p.getOrderId()), escape(p.getPharmacyToken()), escape(p.getPatientId()), escape(pName), escape(p.getDoctorId()), escape(dName),
+                "{\"orderId\":\"%s\",\"pharmacyToken\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"customerName\":\"%s\",\"customerPhone\":\"%s\",\"isWalkin\":%b,\"doctorId\":\"%s\",\"doctorName\":\"%s\",\"prescriptionId\":\"%s\",\"appointmentId\":\"%s\",\"totalAmount\":%.2f,\"paymentStatus\":\"%s\",\"orderStatus\":\"%s\",\"paymentMethod\":\"%s\",\"transactionId\":\"%s\",\"orderDate\":\"%s\"}",
+                escape(p.getOrderId()), escape(p.getPharmacyToken()), escape(p.getPatientId()), escape(pName), escape(p.getCustomerName()), escape(p.getCustomerPhone()), p.isWalkin(), escape(p.getDoctorId()), escape(dName),
                 escape(p.getPrescriptionId()), escape(p.getAppointmentId()), p.getTotalAmount(), escape(p.getPaymentStatus()),
                 escape(p.getOrderStatus()), escape(p.getPaymentMethod()), escape(p.getTransactionId()), escape(p.getOrderDate())
             ));
@@ -6723,8 +6869,8 @@ public class Server {
             IpdBed b = list.get(i);
             String pId = b.getCurrentPatientId() != null ? b.getCurrentPatientId() : "";
             sb.append(String.format(
-                "{\"bedId\":\"%s\",\"blockName\":\"%s\",\"wardType\":\"%s\",\"roomNumber\":\"%s\",\"bedNumber\":\"%s\",\"dailyCharge\":%.2f,\"status\":\"%s\",\"currentAdmissionId\":\"%s\",\"currentPatientName\":\"%s\",\"patientId\":\"%s\",\"currentPatientId\":\"%s\"}",
-                escape(b.getBedId()), escape(b.getBlockName()), escape(b.getWardType()),
+                "{\"bedId\":\"%s\",\"blockName\":\"%s\",\"floorName\":\"%s\",\"wardType\":\"%s\",\"roomNumber\":\"%s\",\"bedNumber\":\"%s\",\"dailyCharge\":%.2f,\"status\":\"%s\",\"currentAdmissionId\":\"%s\",\"currentPatientName\":\"%s\",\"patientId\":\"%s\",\"currentPatientId\":\"%s\"}",
+                escape(b.getBedId()), escape(b.getBlockName()), escape(b.getFloorName() != null ? b.getFloorName() : b.getBlockName()), escape(b.getWardType()),
                 escape(b.getRoomNumber()), escape(b.getBedNumber()), b.getDailyCharge(),
                 escape(b.getStatus()), escape(b.getCurrentAdmissionId() != null ? b.getCurrentAdmissionId() : ""),
                 escape(b.getCurrentPatientName() != null ? b.getCurrentPatientName() : ""),
@@ -6741,10 +6887,10 @@ public class Server {
         for (int i = 0; i < list.size(); i++) {
             IpdAdmission a = list.get(i);
             sb.append(String.format(
-                "{\"admissionId\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"patientGender\":\"%s\",\"patientAge\":%d,\"patientPhone\":\"%s\",\"bedId\":\"%s\",\"blockName\":\"%s\",\"wardType\":\"%s\",\"roomNumber\":\"%s\",\"bedNumber\":\"%s\",\"attendingDoctor\":\"%s\",\"admissionDate\":\"%s\",\"expectedDischargeDate\":\"%s\",\"actualDischargeDate\":\"%s\",\"diagnosis\":\"%s\",\"status\":\"%s\",\"advancePaid\":%.2f,\"createdAt\":\"%s\"}",
+                "{\"admissionId\":\"%s\",\"patientId\":\"%s\",\"patientName\":\"%s\",\"patientGender\":\"%s\",\"patientAge\":%d,\"patientPhone\":\"%s\",\"bedId\":\"%s\",\"blockName\":\"%s\",\"floorName\":\"%s\",\"wardType\":\"%s\",\"roomNumber\":\"%s\",\"bedNumber\":\"%s\",\"attendingDoctor\":\"%s\",\"admissionDate\":\"%s\",\"expectedDischargeDate\":\"%s\",\"actualDischargeDate\":\"%s\",\"diagnosis\":\"%s\",\"status\":\"%s\",\"advancePaid\":%.2f,\"createdAt\":\"%s\"}",
                 escape(a.getAdmissionId()), escape(a.getPatientId()), escape(a.getPatientName()),
                 escape(a.getPatientGender()), a.getPatientAge(), escape(a.getPatientPhone()),
-                escape(a.getBedId()), escape(a.getBlockName()), escape(a.getWardType()),
+                escape(a.getBedId()), escape(a.getBlockName()), escape(a.getFloorName() != null ? a.getFloorName() : a.getBlockName()), escape(a.getWardType()),
                 escape(a.getRoomNumber()), escape(a.getBedNumber()), escape(a.getAttendingDoctor()),
                 escape(a.getAdmissionDate()), escape(a.getExpectedDischargeDate()),
                 escape(a.getActualDischargeDate() != null ? a.getActualDischargeDate() : ""),
@@ -6787,6 +6933,58 @@ public class Server {
         }
     }
 
+    // POST /api/ipd/add-floor (admin only)
+    static class IpdAddFloorHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
+                return;
+            }
+            Map<String, String> m = parseJsonFlat(readRequestBodyStr(exchange));
+            String floorName = m.getOrDefault("floorName", "").trim();
+            String blockName = m.getOrDefault("blockName", floorName).trim();
+            String wardType = m.getOrDefault("wardType", "General Ward").trim();
+            int roomCount = tryParseInt(m.getOrDefault("roomCount", "0"), 0);
+            int bedsPerRoom = tryParseInt(m.getOrDefault("bedsPerRoom", "0"), 0);
+            double charge = tryParseDouble(m.getOrDefault("dailyCharge", "1500"), 1500);
+            if (floorName.isEmpty() || roomCount <= 0 || bedsPerRoom <= 0) {
+                send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"floorName, roomCount and bedsPerRoom are required\"}");
+                return;
+            }
+            boolean ok = ipdDAO.addFloor(floorName, blockName, wardType, roomCount, bedsPerRoom, charge, m.getOrDefault("roomPrefix", ""));
+            send(exchange, ok ? 200 : 500, "application/json", String.format(
+                    "{\"success\":%b,\"message\":\"%s\"}", ok,
+                    ok ? escape(floorName + " floor added with " + roomCount + " rooms and " + (roomCount * bedsPerRoom) + " beds") : "Could not add floor"));
+        }
+    }
+
+    // POST /api/ipd/add-room (admin only)
+    static class IpdAddRoomHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
+                return;
+            }
+            Map<String, String> m = parseJsonFlat(readRequestBodyStr(exchange));
+            String floorName = m.getOrDefault("floorName", "").trim();
+            String blockName = m.getOrDefault("blockName", floorName).trim();
+            String wardType = m.getOrDefault("wardType", "General Ward").trim();
+            String roomNumber = m.getOrDefault("roomNumber", "").trim();
+            int bedCount = tryParseInt(m.getOrDefault("bedCount", "0"), 0);
+            double charge = tryParseDouble(m.getOrDefault("dailyCharge", "1500"), 1500);
+            if (floorName.isEmpty() || roomNumber.isEmpty() || bedCount <= 0) {
+                send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"floorName, roomNumber and bedCount are required\"}");
+                return;
+            }
+            boolean ok = ipdDAO.addRoom(floorName, blockName, wardType, roomNumber, bedCount, charge);
+            send(exchange, ok ? 200 : 400, "application/json", String.format(
+                    "{\"success\":%b,\"message\":\"%s\"}", ok,
+                    ok ? escape("Room " + roomNumber + " added with " + bedCount + " beds") : "Room already exists or could not be added"));
+        }
+    }
+
     // GET & POST /api/ipd/admissions
     static class IpdAdmissionsHandler implements HttpHandler {
         @Override
@@ -6808,25 +7006,37 @@ public class Server {
                 Map<String, String> m = parseJsonFlat(body);
 
                 String admissionId = "IPD-2026-" + (1000 + new Random().nextInt(9000));
-                String patientId = m.getOrDefault("patientId", "PT" + (100000 + new Random().nextInt(900000))).trim();
-                String patientName = m.getOrDefault("patientName", "Patient").trim();
+                String patientId = m.getOrDefault("patientId", "").trim();
+                if (patientId.isEmpty()) patientId = "WALKIN";
+                String patientName = m.getOrDefault("patientName", "").trim();
+                if (patientName.isEmpty()) {
+                    send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"patientName is required for admission\"}");
+                    return;
+                }
                 String patientGender = m.getOrDefault("patientGender", "Other").trim();
-                int patientAge = 30;
-                try { patientAge = Integer.parseInt(m.getOrDefault("patientAge", "30").trim()); } catch (Exception ignored) {}
-                String patientPhone = m.getOrDefault("patientPhone", "+91 98765 43210").trim();
+                int patientAge = 0;
+                try { patientAge = Integer.parseInt(m.getOrDefault("patientAge", "0").trim()); } catch (Exception ignored) {}
+                String patientPhone = m.getOrDefault("patientPhone", "").trim();
                 String bedId = m.getOrDefault("bedId", "").trim();
                 if (bedId.isEmpty()) {
                     send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"bedId is required for admission\"}");
                     return;
                 }
-                String blockName = m.getOrDefault("blockName", "Block A - North Wing").trim();
-                String wardType = m.getOrDefault("wardType", "General Ward").trim();
-                String roomNumber = m.getOrDefault("roomNumber", "A-101").trim();
-                String bedNumber = m.getOrDefault("bedNumber", "Bed 2").trim();
-                String attendingDoctor = m.getOrDefault("attendingDoctor", "Attending Physician").trim();
+                IpdBed selectedBed = ipdDAO.getBedById(bedId);
+                if (selectedBed == null) {
+                    send(exchange, 404, "application/json", "{\"success\":false,\"message\":\"Selected bed not found\"}");
+                    return;
+                }
+                String blockName = m.getOrDefault("blockName", selectedBed.getBlockName() != null ? selectedBed.getBlockName() : "").trim();
+                String floorName = m.getOrDefault("floorName", selectedBed.getFloorName() != null ? selectedBed.getFloorName() : blockName).trim();
+                String wardType = m.getOrDefault("wardType", selectedBed.getWardType() != null ? selectedBed.getWardType() : "").trim();
+                String roomNumber = m.getOrDefault("roomNumber", selectedBed.getRoomNumber() != null ? selectedBed.getRoomNumber() : "").trim();
+                String bedNumber = m.getOrDefault("bedNumber", selectedBed.getBedNumber() != null ? selectedBed.getBedNumber() : "").trim();
+                String attendingDoctor = m.getOrDefault("attendingDoctor", "").trim();
+                if (attendingDoctor.isEmpty()) attendingDoctor = "Not assigned";
                 String admissionDate = m.getOrDefault("admissionDate", new SimpleDateFormat("yyyy-MM-dd").format(new Date())).trim();
                 String expectedDischargeDate = m.getOrDefault("expectedDischargeDate", "").trim();
-                String diagnosis = m.getOrDefault("diagnosis", "Observation and treatment").trim();
+                String diagnosis = m.getOrDefault("diagnosis", "").trim();
                 double advancePaid = 0.0;
                 try { advancePaid = Double.parseDouble(m.getOrDefault("advancePaid", "0").trim()); } catch (Exception ignored) {}
                 String now = new SimpleDateFormat("yyyy-MM-dd HH:mm").format(new Date());
@@ -6834,6 +7044,7 @@ public class Server {
                 IpdAdmission adm = new IpdAdmission(admissionId, patientId, patientName, patientGender, patientAge,
                         patientPhone, bedId, blockName, wardType, roomNumber, bedNumber, attendingDoctor,
                         admissionDate, expectedDischargeDate, null, diagnosis, "Admitted", advancePaid, now);
+                adm.setFloorName(floorName);
 
                 boolean ok = ipdDAO.admitPatient(adm);
                 int statusCode = ok ? 200 : 400;

@@ -32,7 +32,7 @@ function openStaffIdCardModal(staffData) {
                         <div style="display:flex; align-items:center; gap:10px;">
                             <img src="assets/logo.png" alt="Niramaya Logo" style="height:36px; width:auto; object-fit:contain;">
                             <div>
-                                <h3 style="font-family:'Sora',sans-serif; font-size:1.05rem; font-weight:800; color:#ffffff; margin:0; line-height:1.2;">NIRAMAYA HOSPITALS</h3>
+                                <h3 id="idCardHospitalName" style="font-family:'Sora',sans-serif; font-size:1.05rem; font-weight:800; color:#ffffff; margin:0; line-height:1.2;">NIRAMAYA HOSPITALS</h3>
                                 <span style="font-size:0.65rem; color:#0AB2A7; font-weight:700; letter-spacing:0.8px; text-transform:uppercase;">Smart Healthcare Network</span>
                             </div>
                         </div>
@@ -109,7 +109,10 @@ function openStaffIdCardModal(staffData) {
     const desig = staffData.designation || role;
     const joining = staffData.joiningDate || '15-JAN-2026';
     const blood = staffData.bloodGroup || 'O+';
-    const emergency = staffData.emergencyContact || '+91 98765 43210';
+    const hs = window.NiramayaHospitalSettings || {};
+    const hospitalNameEl = document.getElementById('idCardHospitalName');
+    if (hospitalNameEl) hospitalNameEl.textContent = hs.hospital_name || 'NIRAMAYA HOSPITALS';
+    const emergency = staffData.emergencyContact || hs.emergency_contact || hs.phone || 'Not recorded';
     const validity = staffData.validity || '31-DEC-2028';
     const status = (staffData.status || 'Active').toUpperCase();
 

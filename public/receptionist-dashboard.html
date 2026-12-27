@@ -1163,6 +1163,13 @@
 
       <!-- ================= 6. RECEPTIONIST IPD & BED INFORMATION ================= -->
       <section id="secIpdBeds" class="view-section">
+        <div class="card" style="margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+          <div>
+            <div class="card-title">🛏️ IPD Admission & Bed Management</div>
+            <p style="font-size:0.8rem; color:var(--text-muted); margin-top:4px;">Admit patients to available beds, search admissions, and see live floors/rooms added by admin.</p>
+          </div>
+          <button class="btn btn-primary" onclick="openReceptionAdmitModal()">+ Admit Patient</button>
+        </div>
         <!-- Bed Status Overview Cards -->
         <div class="stats-grid">
           <div class="stat-card">
@@ -1189,12 +1196,8 @@
             <div class="card-title">
               <span>🛏️</span> <span>Hospital Bed Occupancy by Wing</span>
             </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <div id="receptionBlockTabs" style="display:flex; gap:8px; flex-wrap:wrap;">
               <button class="btn btn-primary btn-sm block-tab active" onclick="filterIpdBedBlock('ALL', this)">All Blocks</button>
-              <button class="btn btn-secondary btn-sm block-tab" onclick="filterIpdBedBlock('Block A', this)">Block A (North Wing)</button>
-              <button class="btn btn-secondary btn-sm block-tab" onclick="filterIpdBedBlock('Block B', this)">Block B (South Wing)</button>
-              <button class="btn btn-secondary btn-sm block-tab" onclick="filterIpdBedBlock('Block C', this)">Block C (Critical Care)</button>
-              <button class="btn btn-secondary btn-sm block-tab" onclick="filterIpdBedBlock('Block D', this)">Block D (Maternity & Child)</button>
             </div>
           </div>
 
@@ -1212,7 +1215,10 @@
             <div class="card-title">
               <span>📋</span> <span>Current Inpatient Admissions & Discharges</span>
             </div>
-            <span class="badge badge-info" id="badgeIpdAdmissionsCount">0 Admissions</span>
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <input type="text" id="receptionIpdSearch" oninput="renderIpdAdmissionsTable()" placeholder="Search name, mobile, case, admission ID, room..." style="padding:8px 12px; border:1px solid var(--border-color); border-radius:8px; font-size:0.82rem; min-width:260px;">
+              <span class="badge badge-info" id="badgeIpdAdmissionsCount">0 Admissions</span>
+            </div>
           </div>
 
           <div class="table-container">
@@ -1221,15 +1227,17 @@
                 <tr>
                   <th>Admission ID</th>
                   <th>Patient Name & ID</th>
-                  <th>Block & Ward</th>
+                  <th>Mobile</th>
+                  <th>Block / Floor & Ward</th>
                   <th>Assigned Bed</th>
                   <th>Attending Doctor</th>
+                  <th>Case / Reason</th>
                   <th>Admission Date</th>
                   <th>Status</th>
                 </tr>
               </thead>
               <tbody id="tbodyIpdAdmissions">
-                <tr><td colspan="7" style="text-align:center; padding:24px;">Loading admissions data...</td></tr>
+                <tr><td colspan="9" style="text-align:center; padding:24px;">Loading admissions data...</td></tr>
               </tbody>
             </table>
           </div>
@@ -1289,6 +1297,36 @@
       </section>
 
     </main>
+  </div>
+
+  <!-- ================= IPD ADMIT PATIENT MODAL ================= -->
+  <div class="modal-overlay" id="modalReceptionAdmit">
+    <div class="modal-content" style="max-width:680px;">
+      <div class="modal-header">
+        <h3>🛏️ Admit Patient (IPD)</h3>
+        <button class="modal-close" onclick="closeModal('modalReceptionAdmit')">✖</button>
+      </div>
+      <div class="modal-body">
+        <form id="formReceptionAdmit" onsubmit="submitReceptionAdmit(event)">
+          <div class="form-grid" style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+            <div class="form-group"><label>Patient ID (optional)</label><input type="text" id="radmPatientId" class="form-control" placeholder="Leave blank for walk-in"></div>
+            <div class="form-group"><label>Patient Name *</label><input type="text" id="radmPatientName" class="form-control" required placeholder="Full name"></div>
+            <div class="form-group"><label>Mobile Number *</label><input type="tel" id="radmPhone" class="form-control" required placeholder="Mobile number"></div>
+            <div class="form-group"><label>Age</label><input type="number" id="radmAge" class="form-control" min="0" max="120" placeholder="Age"></div>
+            <div class="form-group"><label>Gender</label><select id="radmGender" class="form-control"><option value="Male">Male</option><option value="Female">Female</option><option value="Other">Other</option></select></div>
+            <div class="form-group"><label>Attending Doctor</label><select id="radmDoctor" class="form-control"><option value="">-- Select Doctor --</option></select></div>
+            <div class="form-group"><label>Expected Discharge Date</label><input type="date" id="radmExpectedDischarge" class="form-control"></div>
+            <div class="form-group"><label>Advance Paid (₹)</label><input type="number" id="radmAdvance" class="form-control" min="0" step="100" value="0"></div>
+            <div class="form-group" style="grid-column:1/-1;"><label>Select Available Bed *</label><select id="radmBedSelect" class="form-control" required><option value="">-- Select Bed --</option></select></div>
+            <div class="form-group" style="grid-column:1/-1;"><label>Case / Reason for Admission *</label><textarea id="radmDiagnosis" class="form-control" rows="2" required placeholder="Diagnosis, symptoms or reason for admission"></textarea></div>
+          </div>
+          <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+            <button type="button" class="btn btn-secondary" onclick="closeModal('modalReceptionAdmit')">Cancel</button>
+            <button type="submit" class="btn btn-primary">Admit & Allocate Bed</button>
+          </div>
+        </form>
+      </div>
+    </div>
   </div>
 
   <!-- ================= PAYMENT COLLECTION MODAL ================= -->
@@ -2320,12 +2358,65 @@
         document.getElementById('statBedOccupancyRate').textContent = rate + '%';
         document.getElementById('badgeIpdAdmissionsCount').textContent = ipdAdmissions.length + ' Admissions';
 
+        renderReceptionBlockTabs();
         renderIpdBedCards(currentIpdBlock);
         renderIpdAdmissionsTable();
 
       } catch (err) {
         console.error('Failed to load IPD beds:', err);
       }
+    }
+
+    function renderReceptionBlockTabs() {
+      const tabs = document.getElementById('receptionBlockTabs');
+      if (!tabs) return;
+      const blocks = [...new Set((ipdBeds || []).map(b => b.blockName || b.floorName).filter(Boolean))];
+      let html = `<button class="btn ${currentIpdBlock === 'ALL' ? 'btn-primary active' : 'btn-secondary'} btn-sm block-tab" onclick="filterIpdBedBlock('ALL', this)">All Blocks</button>`;
+      blocks.forEach(b => {
+        html += `<button class="btn ${currentIpdBlock === b ? 'btn-primary active' : 'btn-secondary'} btn-sm block-tab" onclick="filterIpdBedBlock('${escapeHTML(b)}', this)">${escapeHTML(b)}</button>`;
+      });
+      tabs.innerHTML = html;
+    }
+
+    async function openReceptionAdmitModal() {
+      const bedSel = document.getElementById('radmBedSelect');
+      const availBeds = (ipdBeds || []).filter(b => b.status === 'Available');
+      bedSel.innerHTML = availBeds.length
+        ? '<option value="">-- Select Available Bed --</option>' + availBeds.map(b => `<option value="${escapeHTML(b.bedId)}">${escapeHTML(b.floorName || b.blockName)} | ${escapeHTML(b.blockName)} | Room ${escapeHTML(b.roomNumber)} - ${escapeHTML(b.bedNumber)} (${escapeHTML(b.wardType)}) ₹${b.dailyCharge}/day</option>`).join('')
+        : '<option value="">No available beds</option>';
+      const docSel = document.getElementById('radmDoctor');
+      const docs = Array.isArray(allDoctors) ? allDoctors : [];
+      docSel.innerHTML = '<option value="">-- Select Doctor --</option>' + docs.map(d => `<option value="${escapeHTML(d.name || '')}">${escapeHTML(d.name || '')}${d.department ? ' - ' + escapeHTML(d.department) : ''}</option>`).join('');
+      document.getElementById('modalReceptionAdmit').classList.add('active');
+    }
+
+    async function submitReceptionAdmit(e) {
+      e.preventDefault();
+      const bedId = document.getElementById('radmBedSelect').value;
+      if (!bedId) { alert('Please select an available bed.'); return; }
+      const payload = {
+        patientId: document.getElementById('radmPatientId').value.trim(),
+        patientName: document.getElementById('radmPatientName').value.trim(),
+        patientPhone: document.getElementById('radmPhone').value.trim(),
+        patientAge: document.getElementById('radmAge').value || '0',
+        patientGender: document.getElementById('radmGender').value,
+        attendingDoctor: document.getElementById('radmDoctor').value,
+        expectedDischargeDate: document.getElementById('radmExpectedDischarge').value,
+        advancePaid: document.getElementById('radmAdvance').value || '0',
+        diagnosis: document.getElementById('radmDiagnosis').value.trim(),
+        bedId: bedId
+      };
+      try {
+        const res = await fetch('/api/ipd/admissions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const d = await res.json();
+        if (d.success) {
+          alert('✓ ' + d.message);
+          closeModal('modalReceptionAdmit');
+          e.target.reset();
+          loadIpdData();
+          try { const ch = new BroadcastChannel('niramaya_ipd_sync_channel'); ch.postMessage({ type: 'IPD_ADMIT', timestamp: Date.now() }); } catch (ex) {}
+        } else alert('⚠️ ' + (d.message || 'Could not admit patient'));
+      } catch (err) { alert('❌ ' + err.message); }
     }
 
     function filterIpdBedBlock(blockName, btn) {
@@ -2344,7 +2435,7 @@
     function renderIpdBedCards(blockName) {
       const grid = document.getElementById('gridIpdBeds');
       if (!grid) return;
-      const filtered = blockName === 'ALL' ? ipdBeds : ipdBeds.filter(b => (b.blockName || '').includes(blockName));
+      const filtered = blockName === 'ALL' ? ipdBeds : ipdBeds.filter(b => (b.blockName || '').includes(blockName) || (b.floorName || '').includes(blockName));
 
       if (!filtered || filtered.length === 0) {
         grid.innerHTML = '<div style="grid-column:1/-1; padding:20px; text-align:center; color:var(--text-muted);">No beds found in this block.</div>';
@@ -2377,7 +2468,7 @@
                 <span style="font-size:0.7rem; font-weight:700; padding:2px 8px; border-radius:12px; ${badgeStyle}">${statusLabel}</span>
               </div>
               <div style="font-size:0.8rem; font-weight:700; color:var(--teal);">${escapeHTML(b.wardType)}</div>
-              <div style="font-size:0.72rem; color:#64748B;">${escapeHTML(b.blockName)}</div>
+              <div style="font-size:0.72rem; color:#64748B;">${escapeHTML(b.floorName || b.blockName)}${b.floorName && b.blockName && b.floorName !== b.blockName ? ' · ' + escapeHTML(b.blockName) : ''}</div>
 
               ${b.status === 'Occupied' ? `
                 <div style="margin-top:8px; padding-top:6px; border-top:1px dashed #FCA5A5; font-size:0.8rem;">
@@ -2393,12 +2484,18 @@
     function renderIpdAdmissionsTable() {
       const tbody = document.getElementById('tbodyIpdAdmissions');
       if (!tbody) return;
-      if (ipdAdmissions.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:24px; color:var(--text-muted);">No inpatient admission records in database.</td></tr>';
+      const q = (document.getElementById('receptionIpdSearch')?.value || '').trim().toLowerCase();
+      const list = (ipdAdmissions || []).filter(a => {
+        if (!q) return true;
+        const hay = [a.admissionId, a.patientId, a.patientName, a.patientPhone, a.diagnosis, a.blockName, a.floorName, a.wardType, a.roomNumber, a.bedNumber, a.attendingDoctor, a.status].filter(Boolean).join(' ').toLowerCase();
+        return hay.includes(q);
+      });
+      if (list.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:24px; color:var(--text-muted);">${q ? 'No admission matches your search.' : 'No inpatient admission records in database.'}</td></tr>`;
         return;
       }
 
-      tbody.innerHTML = ipdAdmissions.map(a => {
+      tbody.innerHTML = list.map(a => {
         const isAdmitted = a.status === 'Admitted';
         const badgeStyle = isAdmitted ? 'badge-success' : 'badge-info';
         return `
@@ -2408,12 +2505,14 @@
               <div style="font-weight:700;">${escapeHTML(a.patientName)}</div>
               <small style="color:var(--text-muted);">${escapeHTML(a.patientId)}</small>
             </td>
+            <td>${escapeHTML(a.patientPhone || '-')}</td>
             <td>
-              <div>${escapeHTML(a.blockName)}</div>
-              <small style="color:var(--text-muted);">${escapeHTML(a.wardType)}</small>
+              <div>${escapeHTML(a.floorName || a.blockName)}</div>
+              <small style="color:var(--text-muted);">${escapeHTML(a.blockName)} · ${escapeHTML(a.wardType)}</small>
             </td>
             <td><strong>${escapeHTML(a.roomNumber)} - ${escapeHTML(a.bedNumber)}</strong></td>
-            <td>${escapeHTML(a.attendingDoctor || 'Assigned')}</td>
+            <td>${escapeHTML(a.attendingDoctor || 'Not assigned')}</td>
+            <td>${escapeHTML(a.diagnosis || '-')}</td>
             <td>${escapeHTML(a.admissionDate)}</td>
             <td><span class="badge ${badgeStyle}">${escapeHTML(a.status)}</span></td>
           </tr>
@@ -2584,6 +2683,7 @@
     }
   </script>
   <script src="assets/js/mobile-responsive.js"></script>
+  <script src="/assets/js/hospital-settings.js"></script>
 </body>
 
 </html>

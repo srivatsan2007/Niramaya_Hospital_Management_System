@@ -665,7 +665,7 @@
                   🏥
                 </div>
                 <div>
-                  <div style="font-family: 'Sora', sans-serif; font-weight: 800; font-size: 1rem; letter-spacing: 0.5px; color: #ffffff;">NIRAMAYA HOSPITALS</div>
+                  <div data-hospital="name" style="font-family: 'Sora', sans-serif; font-weight: 800; font-size: 1rem; letter-spacing: 0.5px; color: #ffffff;">NIRAMAYA HOSPITALS</div>
                   <div style="font-size: 0.65rem; opacity: 0.85; letter-spacing: 1px; text-transform: uppercase;">Smart Digital Healthcare</div>
                 </div>
               </div>
@@ -1596,7 +1596,7 @@
       <!-- FOOTER SLOGAN -->
       <div style="text-align:center; border-top:2px double #222; padding-top:12px; font-size:0.8rem;">
         <div style="font-weight:700; letter-spacing:1px;">THANK YOU FOR VISITING</div>
-        <div style="font-weight:800; font-family:'Sora'; color:#0F2A4A; margin-top:2px;">NIRAMAYA HOSPITALS</div>
+        <div data-hospital="name" style="font-weight:800; font-family:'Sora'; color:#0F2A4A; margin-top:2px;">NIRAMAYA HOSPITALS</div>
         <div style="font-style:italic; color:#555;">"Healing Beyond Tomorrow"</div>
       </div>
 
@@ -1743,7 +1743,7 @@
   <div class="modal-box" style="max-width:580px;">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; border-bottom:2px solid var(--blue-900); padding-bottom:12px;">
       <div>
-        <h3 style="font-size:1.2rem; color:var(--blue-900); font-family:'Sora'; margin:0;">NIRAMAYA HOSPITALS - DIGITAL RX</h3>
+        <h3 style="font-size:1.2rem; color:var(--blue-900); font-family:'Sora'; margin:0;"><span data-hospital="name">NIRAMAYA HOSPITALS</span> - DIGITAL RX</h3>
         <span style="font-size:0.78rem; color:var(--ink-soft);">Official Patient Outpatient Prescription Archive</span>
       </div>
       <button type="button" class="icon-btn" id="btnClosePrescriptionModal">✕</button>
@@ -2300,7 +2300,7 @@
       <div style="display: flex; align-items: center; gap: 12px;">
         <img src="assets/logo.png" alt="Logo" style="height: 42px;">
         <div>
-          <h2 style="font-family: 'Sora'; margin: 0; color: #0F2A4A; font-size: 1.25rem;">NIRAMAYA HOSPITALS</h2>
+          <h2 data-hospital="name" style="font-family: 'Sora'; margin: 0; color: #0F2A4A; font-size: 1.25rem;">NIRAMAYA HOSPITALS</h2>
           <p style="margin: 0; font-size: 0.75rem; color: var(--ink-soft);">Department of Clinical Pathology & Diagnostics</p>
         </div>
       </div>
@@ -2952,7 +2952,7 @@
               setTimeout(() => window.close(), 500);
             };
           <\/script>
-        </body>
+</body>
         </html>
       `);
       printWin.document.close();
@@ -3442,7 +3442,7 @@ BARCODE SYMBOL    : ||| | |||| | ||| |||| ${savedPatientId}
         <div class="id-card">
           <div class="header">
             <div>
-              <div class="title">NIRAMAYA HOSPITALS</div>
+              <div class="title">${(window.NiramayaHospitalSettings && window.NiramayaHospitalSettings.hospital_name) || 'NIRAMAYA HOSPITALS'}</div>
               <div class="sub">Smart Digital Healthcare</div>
             </div>
             <div style="text-align:right;">
@@ -5497,10 +5497,11 @@ BARCODE SYMBOL    : ||| | |||| | ||| |||| ${savedPatientId}
       ? latest.prescription.notes
       : 'Follow up if symptoms persist.';
 
+    const _hs = window.NiramayaHospitalSettings || {};
     const rxContent = `================================================================================
-                         NIRAMAYA HOSPITALS
+                         ${_hs.hospital_name || 'NIRAMAYA HOSPITALS'}
                    Excellence in Digital Healthcare
-        No. 25, Anna Salai, Chennai - 600002 | 📞 +91 98765 43210
+        ${_hs.address || ''}${_hs.phone ? ' | 📞 ' + _hs.phone : ''}${_hs.email ? ' | ✉ ' + _hs.email : ''}
 ================================================================================
 
                      OFFICIAL DIGITAL PRESCRIPTION (Rx)
@@ -7660,6 +7661,7 @@ Authorized Signatory: ${latest.docName} (Reg. No: TN-PMC-48201)
 
 <script src="assets/js/mobile-responsive.js"></script>
 <script src="assets/js/live-clock-logger.js"></script>
+  <script src="/assets/js/hospital-settings.js"></script>
 </body>
 </html>
 

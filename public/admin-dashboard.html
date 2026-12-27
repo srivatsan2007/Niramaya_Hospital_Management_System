@@ -1998,6 +1998,8 @@
           </div>
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
             <button class="btn btn-secondary btn-sm" onclick="loadIpdBedsData()">🔄 Refresh</button>
+            <button class="btn btn-secondary btn-sm" onclick="openAddFloorModal()">+ Add Floor</button>
+            <button class="btn btn-secondary btn-sm" onclick="openAddRoomModal()">+ Add Room</button>
             <button class="btn btn-primary btn-sm" onclick="openAdmitPatientModal()">+ Admit IPD Patient</button>
           </div>
         </div>
@@ -2022,13 +2024,9 @@
           </div>
         </div>
 
-        <!-- Block Selector Pills -->
-        <div style="display:flex; gap:8px; margin-bottom:18px; flex-wrap:wrap;">
+        <!-- Block Selector Pills (dynamic from database) -->
+        <div id="ipdBlockTabs" style="display:flex; gap:8px; margin-bottom:18px; flex-wrap:wrap;">
           <button class="btn btn-sm btn-primary ipd-block-tab active" onclick="filterIpdBedsByBlock('ALL', this)">All Blocks</button>
-          <button class="btn btn-sm btn-secondary ipd-block-tab" onclick="filterIpdBedsByBlock('Block A - North Wing', this)">Block A (General / Semi)</button>
-          <button class="btn btn-sm btn-secondary ipd-block-tab" onclick="filterIpdBedsByBlock('Block B - South Wing', this)">Block B (Deluxe Private)</button>
-          <button class="btn btn-sm btn-secondary ipd-block-tab" onclick="filterIpdBedsByBlock('Block C - Critical Care', this)">Block C (ICU / CCU)</button>
-          <button class="btn btn-sm btn-secondary ipd-block-tab" onclick="filterIpdBedsByBlock('Block D - Maternity & Child', this)">Block D (Maternity / NICU)</button>
         </div>
 
         <!-- Bed Cards Grid -->
@@ -2242,6 +2240,10 @@
             <div class="form-group">
               <label>Official Contact Phone</label>
               <input type="text" id="settingPhone" value="">
+            </div>
+            <div class="form-group">
+              <label>Official Email</label>
+              <input type="email" id="settingEmail" value="">
             </div>
             <div class="form-group">
               <label>Emergency Helpline</label>
@@ -2538,7 +2540,7 @@
           <div style="display:flex; align-items:center; gap:12px;">
             <div style="width:48px; height:48px; background:linear-gradient(135deg, #0A4DA6, #0AB2A7); border-radius:10px; display:flex; align-items:center; justify-content:center; color:#fff; font-family:'Sora'; font-weight:800; font-size:1.5rem;">N</div>
             <div>
-              <h2 style="font-family:'Sora'; font-size:1.3rem; color:#06306B; margin:0;">NIRAMAYA HOSPITALS</h2>
+              <h2 data-hospital="name" style="font-family:'Sora'; font-size:1.3rem; color:#06306B; margin:0;">NIRAMAYA HOSPITALS</h2>
               <div style="font-size:0.75rem; color:#B45309; font-weight:700; letter-spacing:1px;">DEPARTMENT OF OBSTETRICS & PEDIATRICS</div>
             </div>
           </div>
@@ -2652,6 +2654,55 @@
         <div style="margin-top:20px; display:flex; justify-content:flex-end; gap:10px;">
           <button type="button" class="btn btn-secondary" onclick="closeModal('modalAdmitPatient')">Cancel</button>
           <button type="submit" class="btn btn-primary">Admit & Allocate Bed</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD IPD FLOOR -->
+  <div class="modal-overlay" id="modalAddFloor">
+    <div class="modal-content" style="max-width: 600px;">
+      <div class="modal-header">
+        <h3 class="modal-title">🏢 Add IPD Floor with Rooms & Beds</h3>
+        <button class="close-btn" onclick="closeModal('modalAddFloor')">✕</button>
+      </div>
+      <form onsubmit="submitAddFloor(event)">
+        <div class="form-grid">
+          <div class="form-group"><label>Floor Name *</label><input type="text" id="addFloorName" placeholder="e.g. 3rd Floor" required></div>
+          <div class="form-group"><label>Block / Wing</label><input type="text" id="addFloorBlock" placeholder="e.g. Block E - East Wing"></div>
+          <div class="form-group"><label>Ward Type</label><input type="text" id="addFloorWardType" placeholder="e.g. General Ward" value="General Ward"></div>
+          <div class="form-group"><label>Room Prefix</label><input type="text" id="addFloorRoomPrefix" placeholder="e.g. E (auto if blank)"></div>
+          <div class="form-group"><label>Number of Rooms *</label><input type="number" id="addFloorRoomCount" min="1" value="4" required></div>
+          <div class="form-group"><label>Beds per Room *</label><input type="number" id="addFloorBedsPerRoom" min="1" value="2" required></div>
+          <div class="form-group"><label>Daily Charge per Bed (₹)</label><input type="number" id="addFloorCharge" min="0" step="100" value="1500"></div>
+        </div>
+        <div style="margin-top:20px; display:flex; justify-content:flex-end; gap:10px;">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modalAddFloor')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Add Floor & Beds</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD IPD ROOM -->
+  <div class="modal-overlay" id="modalAddRoom">
+    <div class="modal-content" style="max-width: 600px;">
+      <div class="modal-header">
+        <h3 class="modal-title">🚪 Add Room & Beds</h3>
+        <button class="close-btn" onclick="closeModal('modalAddRoom')">✕</button>
+      </div>
+      <form onsubmit="submitAddRoom(event)">
+        <div class="form-grid">
+          <div class="form-group"><label>Floor Name *</label><input type="text" id="addRoomFloorName" placeholder="e.g. 3rd Floor" required></div>
+          <div class="form-group"><label>Block / Wing</label><input type="text" id="addRoomBlock" placeholder="e.g. Block E - East Wing"></div>
+          <div class="form-group"><label>Ward Type</label><input type="text" id="addRoomWardType" placeholder="e.g. Deluxe Private" value="General Ward"></div>
+          <div class="form-group"><label>Room Number *</label><input type="text" id="addRoomNumber" placeholder="e.g. E-305" required></div>
+          <div class="form-group"><label>Number of Beds *</label><input type="number" id="addRoomBedCount" min="1" value="2" required></div>
+          <div class="form-group"><label>Daily Charge per Bed (₹)</label><input type="number" id="addRoomCharge" min="0" step="100" value="1500"></div>
+        </div>
+        <div style="margin-top:20px; display:flex; justify-content:flex-end; gap:10px;">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modalAddRoom')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Add Room & Beds</button>
         </div>
       </form>
     </div>
@@ -3951,7 +4002,7 @@
       const { jsPDF } = window.jspdf;
       const doc = new jsPDF();
       doc.setFontSize(18);
-      doc.text("Niramaya Smart Hospital - Executive Report", 14, 22);
+      doc.text(((window.NiramayaHospitalSettings && window.NiramayaHospitalSettings.hospital_name) || 'Niramaya Hospitals') + ' - Executive Report', 14, 22);
       doc.setFontSize(11);
       doc.text("Generated Date: " + new Date().toLocaleString(), 14, 30);
       doc.text("Total Patients: " + document.getElementById("statTotalPatients").innerText, 14, 42);
@@ -3971,6 +4022,7 @@
         setVal("settingGst", d.gst_number);
         setVal("settingAddress", d.address);
         setVal("settingPhone", d.phone);
+        setVal("settingEmail", d.email);
         setVal("settingEmergency", d.emergency_contact);
         setVal("settingDrugLicense", d.drug_license);
         setVal("settingRegistration", d.registration_number);
@@ -3983,16 +4035,19 @@
         gst_number: document.getElementById("settingGst").value,
         address: document.getElementById("settingAddress").value,
         phone: document.getElementById("settingPhone").value,
+        email: document.getElementById("settingEmail").value,
         emergency_contact: document.getElementById("settingEmergency").value,
         drug_license: document.getElementById("settingDrugLicense").value,
         registration_number: document.getElementById("settingRegistration").value
       };
 
-      await fetch("/api/admin/settings", {
+      const res = await fetch("/api/admin/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(settings)
       });
+      if (!res.ok) { alert("Could not save hospital settings. Please try again."); return; }
+      if (window.applyHospitalSettings) window.applyHospitalSettings(settings);
       alert("Hospital Settings Saved Successfully!");
     }
 
@@ -4388,11 +4443,81 @@
         document.getElementById("statIpdOccupancyRate").innerText = rate + "%";
         document.getElementById("cntActiveIpd").innerText = occ;
 
+        renderIpdBlockTabs();
         renderIpdBedCards(currentIpdBlockFilter);
         renderIpdAdmissionsTable(allIpdAdmissions);
       } catch (err) {
         console.error("Error loading IPD data:", err);
       }
+    }
+
+    function renderIpdBlockTabs() {
+      const tabs = document.getElementById('ipdBlockTabs');
+      if (!tabs) return;
+      const blocks = [...new Set((window.allIpdBeds || []).map(b => b.blockName || b.floorName).filter(Boolean))];
+      let html = `<button class="btn btn-sm ${currentIpdBlockFilter === 'ALL' ? 'btn-primary active' : 'btn-secondary'} ipd-block-tab" onclick="filterIpdBedsByBlock('ALL', this)">All Blocks</button>`;
+      blocks.forEach(b => {
+        const safe = escapeHTML(b);
+        html += `<button class="btn btn-sm ${currentIpdBlockFilter === b ? 'btn-primary active' : 'btn-secondary'} ipd-block-tab" onclick="filterIpdBedsByBlock('${escapeHTML(b)}', this)">${safe}</button>`;
+      });
+      tabs.innerHTML = html;
+    }
+
+    function openAddFloorModal() {
+      const f = document.getElementById('modalAddFloor');
+      if (f) f.classList.add('active');
+    }
+
+    async function submitAddFloor(e) {
+      e.preventDefault();
+      const payload = {
+        floorName: document.getElementById('addFloorName').value.trim(),
+        blockName: document.getElementById('addFloorBlock').value.trim(),
+        wardType: document.getElementById('addFloorWardType').value.trim(),
+        roomPrefix: document.getElementById('addFloorRoomPrefix').value.trim(),
+        roomCount: parseInt(document.getElementById('addFloorRoomCount').value || '0', 10),
+        bedsPerRoom: parseInt(document.getElementById('addFloorBedsPerRoom').value || '0', 10),
+        dailyCharge: parseFloat(document.getElementById('addFloorCharge').value || '1500')
+      };
+      try {
+        const res = await fetch('/api/ipd/add-floor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const d = await res.json();
+        if (d.success) {
+          alert('✓ ' + d.message);
+          closeModal('modalAddFloor');
+          e.target.reset();
+          loadIpdBedsData();
+          try { const ch = new BroadcastChannel('niramaya_ipd_sync_channel'); ch.postMessage({ type: 'REFRESH_BEDS', timestamp: Date.now() }); } catch (ex) {}
+        } else alert('⚠️ ' + (d.message || 'Could not add floor'));
+      } catch (err) { alert('❌ ' + err.message); }
+    }
+
+    function openAddRoomModal() {
+      const m = document.getElementById('modalAddRoom');
+      if (m) m.classList.add('active');
+    }
+
+    async function submitAddRoom(e) {
+      e.preventDefault();
+      const payload = {
+        floorName: document.getElementById('addRoomFloorName').value.trim(),
+        blockName: document.getElementById('addRoomBlock').value.trim(),
+        wardType: document.getElementById('addRoomWardType').value.trim(),
+        roomNumber: document.getElementById('addRoomNumber').value.trim(),
+        bedCount: parseInt(document.getElementById('addRoomBedCount').value || '0', 10),
+        dailyCharge: parseFloat(document.getElementById('addRoomCharge').value || '1500')
+      };
+      try {
+        const res = await fetch('/api/ipd/add-room', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const d = await res.json();
+        if (d.success) {
+          alert('✓ ' + d.message);
+          closeModal('modalAddRoom');
+          e.target.reset();
+          loadIpdBedsData();
+          try { const ch = new BroadcastChannel('niramaya_ipd_sync_channel'); ch.postMessage({ type: 'REFRESH_BEDS', timestamp: Date.now() }); } catch (ex) {}
+        } else alert('⚠️ ' + (d.message || 'Could not add room'));
+      } catch (err) { alert('❌ ' + err.message); }
     }
 
     function renderIpdBedCards(blockName) {
@@ -4429,7 +4554,7 @@
               <span class="bed-badge ${badgeClass}">${statusLabel}</span>
             </div>
             <div style="font-size:0.78rem; color:var(--primary); font-weight:600;">${escapeHTML(b.wardType)}</div>
-            <div style="font-size:0.72rem; color:var(--text-muted);">${escapeHTML(b.blockName)}</div>
+            <div style="font-size:0.72rem; color:var(--text-muted);">${escapeHTML(b.floorName || b.blockName)}${b.floorName && b.blockName && b.floorName !== b.blockName ? ' · ' + escapeHTML(b.blockName) : ''}</div>
             
             ${b.status === 'Occupied' ? `
               <div style="background:rgba(239,68,68,0.06); border-radius:6px; padding:6px 8px; margin-top:4px;">
@@ -4524,8 +4649,8 @@
         sel.innerHTML = `<option value="">No available beds (Hospital Full)</option>`;
       } else {
         sel.innerHTML = availBeds.map(b => `
-          <option value="${escapeHTML(b.bedId)}" data-block="${escapeHTML(b.blockName)}" data-ward="${escapeHTML(b.wardType)}" data-room="${escapeHTML(b.roomNumber)}" data-bed="${escapeHTML(b.bedNumber)}" ${b.bedId === preselectedBedId ? 'selected' : ''}>
-            ${escapeHTML(b.blockName)} | ${escapeHTML(b.roomNumber)} - ${escapeHTML(b.bedNumber)} (${escapeHTML(b.wardType)}) - ₹${b.dailyCharge}/day
+          <option value="${escapeHTML(b.bedId)}" data-block="${escapeHTML(b.blockName)}" data-floor="${escapeHTML(b.floorName || b.blockName)}" data-ward="${escapeHTML(b.wardType)}" data-room="${escapeHTML(b.roomNumber)}" data-bed="${escapeHTML(b.bedNumber)}" ${b.bedId === preselectedBedId ? 'selected' : ''}>
+            ${escapeHTML(b.floorName || b.blockName)} | ${escapeHTML(b.blockName)} | ${escapeHTML(b.roomNumber)} - ${escapeHTML(b.bedNumber)} (${escapeHTML(b.wardType)}) - ₹${b.dailyCharge}/day
           </option>
         `).join('');
       }
@@ -4553,10 +4678,11 @@
         patientAge: document.getElementById("admitAge").value,
         patientPhone: document.getElementById("admitPhone").value.trim(),
         bedId: opt.value,
-        blockName: opt.getAttribute("data-block") || "Block A - North Wing",
-        wardType: opt.getAttribute("data-ward") || "General Ward",
-        roomNumber: opt.getAttribute("data-room") || "A-101",
-        bedNumber: opt.getAttribute("data-bed") || "Bed 1",
+        blockName: opt.getAttribute("data-block") || "",
+        floorName: opt.getAttribute("data-floor") || "",
+        wardType: opt.getAttribute("data-ward") || "",
+        roomNumber: opt.getAttribute("data-room") || "",
+        bedNumber: opt.getAttribute("data-bed") || "",
         attendingDoctor: document.getElementById("admitDoctor").value,
         admissionDate: document.getElementById("admitDate").value,
         expectedDischargeDate: document.getElementById("admitExpectedDischarge").value,
@@ -5052,5 +5178,6 @@
     </div>
   </div>
 
+  <script src="/assets/js/hospital-settings.js"></script>
 </body>
 </html>

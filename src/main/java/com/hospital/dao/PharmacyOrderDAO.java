@@ -33,7 +33,7 @@ public class PharmacyOrderDAO {
         }
 
         String nowStr = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
-        String sqlOrder = "INSERT INTO pharmacy_orders (order_id, pharmacy_token, patient_id, doctor_id, prescription_id, appointment_id, total_amount, payment_status, order_status, payment_method, transaction_id, order_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        String sqlOrder = "INSERT INTO pharmacy_orders (order_id, pharmacy_token, patient_id, doctor_id, prescription_id, appointment_id, total_amount, payment_status, order_status, payment_method, transaction_id, order_date, created_at, customer_name, customer_phone, is_walkin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         try (Connection conn = DBConnection.getConnection();
              PreparedStatement pstmt = conn.prepareStatement(sqlOrder)) {
 
@@ -50,6 +50,9 @@ public class PharmacyOrderDAO {
             pstmt.setString(11, order.getTransactionId());
             pstmt.setString(12, order.getOrderDate() != null ? order.getOrderDate() : nowStr);
             pstmt.setString(13, nowStr);
+            pstmt.setString(14, order.getCustomerName());
+            pstmt.setString(15, order.getCustomerPhone());
+            pstmt.setInt(16, order.isWalkin() ? 1 : 0);
 
             pstmt.executeUpdate();
 
@@ -545,7 +548,7 @@ public class PharmacyOrderDAO {
     }
 
     private PharmacyOrder mapResultSetToOrder(ResultSet rs) throws SQLException {
-        return new PharmacyOrder(
+        PharmacyOrder order = new PharmacyOrder(
             rs.getString("order_id"),
             rs.getString("pharmacy_token"),
             rs.getString("patient_id"),
@@ -559,5 +562,9 @@ public class PharmacyOrderDAO {
             rs.getString("transaction_id"),
             rs.getString("order_date")
         );
+        try { order.setCustomerName(rs.getString("customer_name")); } catch (Exception ignored) {}
+        try { order.setCustomerPhone(rs.getString("customer_phone")); } catch (Exception ignored) {}
+        try { order.setWalkin(rs.getInt("is_walkin") == 1); } catch (Exception ignored) {}
+        return order;
     }
 }

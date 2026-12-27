@@ -383,7 +383,10 @@
       <div id="viewQueue" class="table-card">
         <div class="table-header">
           <h3><i class="fa-solid fa-vial-circle-check" style="color:var(--primary);"></i> Recommended Patient Lab Test Queue (Paid Only)</h3>
-          <button class="btn btn-secondary" onclick="fetchBookings()"><i class="fa-solid fa-rotate"></i> Refresh Queue</button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-primary" onclick="openLabPosModal()"><i class="fa-solid fa-cash-register"></i> + Walk-in POS Booking</button>
+            <button class="btn btn-secondary" onclick="fetchBookings()"><i class="fa-solid fa-rotate"></i> Refresh Queue</button>
+          </div>
         </div>
         <table>
           <thead>
@@ -495,7 +498,7 @@
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px; margin-bottom:16px;">
           <div>
             <h3 style="font-family:'Sora',sans-serif; margin-bottom:4px;">👤 Laboratory Specialist Profile</h3>
-            <p style="color:var(--ink-soft);">Niramaya Hospitals Diagnostic & Pathology Department</p>
+            <p style="color:var(--ink-soft);"><span data-hospital="name">Niramaya Hospitals</span> Diagnostic & Pathology Department</p>
           </div>
           <button class="btn btn-teal" onclick="viewLabTechIdCard()"><i class="fa-solid fa-id-card"></i> View Staff ID Card</button>
         </div>
@@ -1357,7 +1360,7 @@
         <div style="border-top:6px solid ${prof.accent}; padding-top:12px;">
           <div style="display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid ${prof.accent}; padding-bottom:12px; margin-bottom:16px;">
             <div>
-              <h2 style="color:#0F2A4A; font-family:'Sora',sans-serif; margin:0;">🏥 NIRAMAYA HOSPITALS</h2>
+              <h2 style="color:#0F2A4A; font-family:'Sora',sans-serif; margin:0;">🏥 <span data-hospital="name">NIRAMAYA HOSPITALS</span></h2>
               <p style="color:#64748B; font-size:12px; margin:4px 0 0 0;">Department of ${hesc(prof.labSection)}</p>
             </div>
             <div style="text-align:right;">
@@ -2192,6 +2195,62 @@
     let activeLabPayAmount = 650.0;
     let activeLabPayPatientId = '';
 
+    function openLabPosModal() {
+      const m = document.getElementById('labPosModal');
+      if (m) { m.style.display = 'flex'; m.classList.add('show'); }
+    }
+
+    function closeLabPosModal() {
+      const m = document.getElementById('labPosModal');
+      if (m) { m.style.display = 'none'; m.classList.remove('show'); }
+    }
+
+    async function submitLabPosBooking(e) {
+      e.preventDefault();
+      const payload = {
+        customerName: document.getElementById('labPosName').value.trim(),
+        customerPhone: document.getElementById('labPosPhone').value.trim(),
+        patientAge: document.getElementById('labPosAge').value.trim(),
+        patientGender: document.getElementById('labPosGender').value,
+        testName: document.getElementById('labPosTest').value.trim(),
+        amount: document.getElementById('labPosAmount').value,
+        paymentMethod: document.getElementById('labPosPayMethod').value
+      };
+      try {
+        const res = await fetch('/api/lab/pos-booking', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const d = await res.json();
+        if (!d.success) { alert('⚠️ ' + (d.message || 'Could not save booking')); return; }
+        const hs = await loadHospitalSettings();
+        const regLine = [hs.gst_number ? 'GSTIN: ' + hs.gst_number : '', hs.address || ''].filter(Boolean).join(' · ');
+        const receiptHtml = `
+          <div style="font-family:'Segoe UI',sans-serif; color:#0F172A; max-width:650px; margin:auto;">
+            <div style="text-align:center; border-bottom:2px solid var(--primary); padding-bottom:12px; margin-bottom:16px;">
+              <h2 style="margin:0; color:var(--primary); font-family:'Sora';">${hesc(hs.hospital_name || 'Niramaya Hospitals')}</h2>
+              <p style="margin:2px 0 0 0; font-size:0.8rem; color:#64748B;">Walk-in Lab POS Receipt</p>
+              ${regLine ? `<p style="margin:2px 0 0 0; font-size:0.75rem; color:#64748B;">${hesc(regLine)}</p>` : ''}
+            </div>
+            <div style="background:#F8FAFC; padding:12px; border-radius:8px; margin-bottom:14px; font-size:0.85rem;">
+              <div><b>Booking ID:</b> ${hesc(d.bookingId)}</div>
+              <div><b>Customer Name:</b> ${hesc(payload.customerName)}</div>
+              <div><b>Mobile:</b> ${hesc(payload.customerPhone)}</div>
+              <div><b>Test / Panel:</b> ${hesc(payload.testName)}</div>
+              <div><b>Payment Method:</b> ${hesc(payload.paymentMethod)}</div>
+              <div><b>Transaction Ref:</b> ${hesc(d.transactionId || '-')}</div>
+              <div><b>Payment Status:</b> ${hesc(d.paymentStatus || 'Paid')}</div>
+              <div style="font-size:1.15rem; font-weight:800; margin-top:8px;">Amount Paid: ₹${Number(payload.amount || 0).toFixed(2)}</div>
+            </div>
+            <div style="text-align:center; font-size:0.75rem; color:#64748B;">Thank you. Please retain this receipt for sample collection.</div>
+          </div>`;
+        const contentDiv = document.getElementById('labReceiptContent');
+        if (contentDiv) contentDiv.innerHTML = receiptHtml;
+        const rm = document.getElementById('labReceiptPrintModal');
+        if (rm) rm.classList.add('show');
+        closeLabPosModal();
+        e.target.reset();
+        fetchBookings();
+      } catch (err) { alert('❌ ' + err.message); }
+    }
+
     function openLabPayModal(bookingId, patientName, patientId, testName, amount) {
       activeLabPayBookingId = bookingId;
       activeLabPayAmount = parseFloat(amount || 650.0);
@@ -2239,6 +2298,31 @@
   </script>
 
   <!-- MODAL: Lab Payment Collection -->
+  <!-- MODAL: WALK-IN LAB POS BOOKING -->
+  <div class="modal-overlay" id="labPosModal">
+    <div class="modal-box" style="max-width:540px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; border-bottom:1px solid var(--border); padding-bottom:10px;">
+        <h3 style="margin:0; color:var(--primary);"><i class="fa-solid fa-cash-register"></i> Walk-in Lab POS Booking</h3>
+        <button class="btn btn-secondary btn-sm" onclick="closeLabPosModal()"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form id="labPosForm" onsubmit="submitLabPosBooking(event)">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+          <div><label style="font-size:0.78rem; font-weight:700;">Customer Name *</label><input type="text" id="labPosName" required style="width:100%; padding:8px; border:1px solid var(--border); border-radius:6px;"></div>
+          <div><label style="font-size:0.78rem; font-weight:700;">Mobile Number *</label><input type="tel" id="labPosPhone" required style="width:100%; padding:8px; border:1px solid var(--border); border-radius:6px;"></div>
+          <div><label style="font-size:0.78rem; font-weight:700;">Age</label><input type="number" id="labPosAge" min="0" max="120" style="width:100%; padding:8px; border:1px solid var(--border); border-radius:6px;"></div>
+          <div><label style="font-size:0.78rem; font-weight:700;">Gender</label><select id="labPosGender" style="width:100%; padding:8px; border:1px solid var(--border); border-radius:6px;"><option value="Male">Male</option><option value="Female">Female</option><option value="Other">Other</option></select></div>
+          <div style="grid-column:1/-1;"><label style="font-size:0.78rem; font-weight:700;">Test / Panel Name *</label><input type="text" id="labPosTest" required placeholder="e.g. Complete Blood Count (CBC)" style="width:100%; padding:8px; border:1px solid var(--border); border-radius:6px;"></div>
+          <div><label style="font-size:0.78rem; font-weight:700;">Amount (₹) *</label><input type="number" id="labPosAmount" min="1" step="0.01" required style="width:100%; padding:8px; border:1px solid var(--border); border-radius:6px;"></div>
+          <div><label style="font-size:0.78rem; font-weight:700;">Payment Method</label><select id="labPosPayMethod" style="width:100%; padding:8px; border:1px solid var(--border); border-radius:6px;"><option value="Cash">Cash</option><option value="UPI">UPI</option><option value="Card">Card</option></select></div>
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
+          <button type="button" class="btn btn-secondary" onclick="closeLabPosModal()">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Booking & Print Receipt</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div class="modal-overlay" id="labPayModal" style="display:none;">
     <div class="modal-box" style="max-width: 480px;">
       <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #E2E8F0; padding-bottom:12px; margin-bottom:16px;">
@@ -2349,6 +2433,7 @@
 <script src="assets/js/staff-id-card.js"></script>
 <script src="assets/js/mobile-responsive.js"></script>
 <script src="assets/js/live-clock-logger.js"></script>
+  <script src="/assets/js/hospital-settings.js"></script>
 </body>
 </html>
 

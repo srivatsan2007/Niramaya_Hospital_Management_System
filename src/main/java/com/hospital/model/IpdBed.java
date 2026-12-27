@@ -6,6 +6,7 @@ package com.hospital.model;
 public class IpdBed {
     private String bedId;
     private String blockName;
+    private String floorName;
     private String wardType;
     private String roomNumber;
     private String bedNumber;
@@ -41,6 +42,9 @@ public class IpdBed {
 
     public String getBlockName() { return blockName; }
     public void setBlockName(String blockName) { this.blockName = blockName; }
+
+    public String getFloorName() { return floorName; }
+    public void setFloorName(String floorName) { this.floorName = floorName; }
 
     public String getWardType() { return wardType; }
     public void setWardType(String wardType) { this.wardType = wardType; }

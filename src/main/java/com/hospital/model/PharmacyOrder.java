@@ -16,6 +16,9 @@ public class PharmacyOrder {
     private String paymentMethod;
     private String transactionId;
     private String orderDate;
+    private String customerName;
+    private String customerPhone;
+    private boolean walkin;
 
     public PharmacyOrder() {}
 
@@ -72,4 +75,13 @@ public class PharmacyOrder {
 
     public String getOrderDate() { return orderDate; }
     public void setOrderDate(String orderDate) { this.orderDate = orderDate; }
+
+    public String getCustomerName() { return customerName != null ? customerName : ""; }
+    public void setCustomerName(String customerName) { this.customerName = customerName; }
+
+    public String getCustomerPhone() { return customerPhone != null ? customerPhone : ""; }
+    public void setCustomerPhone(String customerPhone) { this.customerPhone = customerPhone; }
+
+    public boolean isWalkin() { return walkin; }
+    public void setWalkin(boolean walkin) { this.walkin = walkin; }
 }

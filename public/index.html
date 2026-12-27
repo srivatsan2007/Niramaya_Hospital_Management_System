@@ -1114,7 +1114,7 @@
         <h5>Contact & Emergency</h5>
         <div style="font-size:0.88rem; color:rgba(255,255,255,0.75); line-height:1.8;">
           <div><i class="fa-solid fa-location-dot" style="color:#5FD6CC;"></i> No. 25, Healthcare Avenue, City</div>
-          <div><i class="fa-solid fa-phone" style="color:#5FD6CC;"></i> +91 98765 43210</div>
+          <div><i class="fa-solid fa-phone" style="color:#5FD6CC;"></i> <span data-hospital="phone|email" data-hospital-sep=" | ">+91 98765 43210</span></div>
           <div><i class="fa-solid fa-envelope" style="color:#5FD6CC;"></i> care@niramaya.health</div>
           <div style="margin-top:10px;"><b style="color:var(--danger);">🚑 24/7 Helpline: 108 / 1800-120-4560</b></div>
         </div>
@@ -1276,5 +1276,6 @@ async function handlePublicContactSubmit(e) {
       homeDocChannel.onmessage = () => loadLiveDoctorsForHome();
     } catch(e){}
   </script>
+  <script src="/assets/js/hospital-settings.js"></script>
 </body>
 </html>

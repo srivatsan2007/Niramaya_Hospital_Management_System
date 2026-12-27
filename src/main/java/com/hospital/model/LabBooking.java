@@ -19,6 +19,10 @@ public class LabBooking {
     private String status; // 'Pending', 'Sample Collected', 'Testing', 'Completed'
     private String paymentStatus;
     private String createdAt;
+    private String patientPhone;
+    private boolean walkin;
+    private double amount;
+    private String paymentMethod;
 
     public LabBooking() {}
 
@@ -102,4 +106,16 @@ public class LabBooking {
 
     public String getCreatedAt() { return createdAt; }
     public void setCreatedAt(String createdAt) { this.createdAt = createdAt; }
+
+    public String getPatientPhone() { return patientPhone != null ? patientPhone : ""; }
+    public void setPatientPhone(String patientPhone) { this.patientPhone = patientPhone; }
+
+    public boolean isWalkin() { return walkin; }
+    public void setWalkin(boolean walkin) { this.walkin = walkin; }
+
+    public double getAmount() { return amount; }
+    public void setAmount(double amount) { this.amount = amount; }
+
+    public String getPaymentMethod() { return paymentMethod != null ? paymentMethod : ""; }
+    public void setPaymentMethod(String paymentMethod) { this.paymentMethod = paymentMethod; }
 }

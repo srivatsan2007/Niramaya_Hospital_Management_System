@@ -14,7 +14,7 @@ import java.util.List;
 public class LabBookingDAO {
 
     public boolean createBooking(LabBooking booking) {
-        String sql = "INSERT INTO lab_bookings (booking_id, patient_id, doctor_id, prescription_id, test_name, booking_date, booking_time, status, payment_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        String sql = "INSERT INTO lab_bookings (booking_id, patient_id, doctor_id, prescription_id, test_name, booking_date, booking_time, status, payment_status, created_at, patient_name, patient_phone, is_walkin, amount, payment_method) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         try (Connection conn = DBConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, booking.getBookingId());
@@ -29,6 +29,11 @@ public class LabBookingDAO {
             String createdTs = booking.getCreatedAt() != null ? booking.getCreatedAt()
                     : new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new java.util.Date());
             ps.setString(10, createdTs);
+            ps.setString(11, booking.getPatientName());
+            ps.setString(12, booking.getPatientPhone());
+            ps.setInt(13, booking.isWalkin() ? 1 : 0);
+            ps.setDouble(14, booking.getAmount());
+            ps.setString(15, booking.getPaymentMethod());
 
             return ps.executeUpdate() > 0;
         } catch (SQLException e) {
@@ -53,6 +58,7 @@ public class LabBookingDAO {
     private static final String BASE_SELECT =
         "SELECT b.booking_id, b.patient_id, b.doctor_id, b.prescription_id, b.test_name, " +
         "b.booking_date, b.booking_time, b.status, b.payment_status, b.created_at, " +
+        "b.patient_name AS walkin_name, b.patient_phone AS walkin_phone, b.is_walkin, b.amount, b.payment_method, " +
         "p.name AS patient_name, p.age AS patient_age, p.gender AS patient_gender, " +
         "d.name AS doctor_name, d.department AS doctor_department " +
         "FROM lab_bookings b " +
@@ -239,7 +245,18 @@ public class LabBookingDAO {
         String pGender = "";
         String dName = "";
         String dept = "";
+        String walkinName = "";
+        String walkinPhone = "";
+        boolean walkin = false;
+        double amount = 0.0;
+        String payMethod = "";
         try { pName = rs.getString("patient_name"); } catch (Exception ignored) {}
+        try { walkinName = rs.getString("walkin_name"); } catch (Exception ignored) {}
+        try { walkinPhone = rs.getString("walkin_phone"); } catch (Exception ignored) {}
+        try { walkin = rs.getInt("is_walkin") == 1; } catch (Exception ignored) {}
+        try { amount = rs.getDouble("amount"); } catch (Exception ignored) {}
+        try { payMethod = rs.getString("payment_method"); } catch (Exception ignored) {}
+        if ((pName == null || pName.isEmpty()) && walkinName != null && !walkinName.isEmpty()) pName = walkinName;
         try {
             int ageVal = rs.getInt("patient_age");
             if (ageVal > 0) pAge = ageVal + " Yrs";
@@ -248,7 +265,7 @@ public class LabBookingDAO {
         try { dName = rs.getString("doctor_name"); } catch (Exception ignored) {}
         try { dept = rs.getString("doctor_department"); } catch (Exception ignored) {}
 
-        return new LabBooking(
+        LabBooking booking = new LabBooking(
             rs.getString("booking_id"),
             rs.getString("patient_id"),
             pName != null && !pName.isEmpty() ? pName : "Patient",
@@ -265,5 +282,10 @@ public class LabBookingDAO {
             rs.getString("payment_status"),
             rs.getString("created_at")
         );
+        booking.setPatientPhone(walkinPhone != null ? walkinPhone : "");
+        booking.setWalkin(walkin);
+        booking.setAmount(amount);
+        booking.setPaymentMethod(payMethod != null ? payMethod : "");
+        return booking;
     }
 }

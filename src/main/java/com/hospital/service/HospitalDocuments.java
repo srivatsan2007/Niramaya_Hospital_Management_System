@@ -146,8 +146,14 @@ public class HospitalDocuments {
             if (notEmpty(rep.getBookingId())) booking = new LabBookingDAO().getBookingById(rep.getBookingId());
         } catch (Exception ignored) {}
 
-        String patientName = firstNonEmpty(rep.getPatientName(), patient != null ? patient.getName() : null);
+        String patientName = firstNonEmpty(rep.getPatientName(), patient != null ? patient.getName() : null,
+                booking != null ? booking.getPatientName() : null);
         String patientId = orDash(rep.getPatientId());
+        boolean bookingWalkin = booking != null && booking.isWalkin();
+        if (bookingWalkin || "WALKIN".equalsIgnoreCase(patientId)) {
+            bookingWalkin = true;
+            patientId = "Walk-in Customer";
+        }
         String age = firstNonEmpty(rep.getPatientAge(), patient != null && patient.getAge() > 0 ? String.valueOf(patient.getAge()) : null);
         String gender = firstNonEmpty(rep.getPatientGender(), patient != null ? patient.getGender() : null);
         String bloodGroup = patient != null ? patient.getBloodGroup() : null;
@@ -185,7 +191,7 @@ public class HospitalDocuments {
         Flow f = new Flow((c, page, first) -> {
             drawBrandHeader(c, "Laboratory & Diagnostic Department", labSection, settings);
             if (first) return drawTitleBandAndInfoStart(c, title);
-            c.text(M, 20, 9f, true, NAVY, "NIRAMAYA HOSPITALS  |  " + title + "  |  Report ID: " + orDash(rep.getReportId()));
+            c.text(M, 20, 9f, true, NAVY, orDash(settings.get("hospital_name")) + "  |  " + title + "  |  Report ID: " + orDash(rep.getReportId()));
             return 34f;
         });
 
@@ -194,6 +200,7 @@ public class HospitalDocuments {
                 {"Report ID", orDash(rep.getReportId())},
                 {"Patient ID", patientIdFinal},
                 {"Patient Name", finalPatientName},
+                {"Mobile", booking != null && notEmpty(booking.getPatientPhone()) ? booking.getPatientPhone() : "Not recorded"},
                 {"Age / Gender", ageGender},
                 {"Referring Doctor", finalDoctor},
                 {"Department", finalDept},
@@ -287,7 +294,7 @@ public class HospitalDocuments {
                 fit(orDash(prof.verifierRole), colW - 22, 8.5f, true));
         f.c.text(M, sigY + 38, 7f, false, MUTED, "Laboratory Technologist");
         f.c.text(M + colW, sigY + 38, 7f, false, MUTED, "Verification Date: " + reportDate);
-        f.c.text(M + 2 * colW, sigY + 38, 7f, false, MUTED, "Niramaya Hospitals");
+        f.c.text(M + 2 * colW, sigY + 38, 7f, false, MUTED, orDash(settings.get("hospital_name")));
         f.y = sigY + 48;
 
         return finish(f, settings);
@@ -313,8 +320,11 @@ public class HospitalDocuments {
             }
         } catch (Exception ignored) {}
 
-        String patientName = firstNonEmpty(patient != null ? patient.getName() : null, patientNameFallback);
+        boolean walkin = order.isWalkin() || "WALKIN".equalsIgnoreCase(order.getPatientId());
+        String patientName = firstNonEmpty(walkin ? order.getCustomerName() : null,
+                patient != null ? patient.getName() : null, patientNameFallback);
         String doctorName = firstNonEmpty(doctor != null ? doctor.getName() : null, doctorNameFallback);
+        if (walkin && !notEmpty(doctorName)) doctorName = "Walk-in Customer";
         String orderId = orDash(order.getOrderId());
         String invoiceNo = order.getOrderId() != null && order.getOrderId().toUpperCase().startsWith("INV-")
                 ? order.getOrderId() : "INV-" + orderId.replaceFirst("(?i)^ORD-", "");
@@ -323,7 +333,8 @@ public class HospitalDocuments {
         String payStatus = orDash(order.getPaymentStatus());
         String payMethod = orDash(order.getPaymentMethod());
         String txnId = notEmpty(order.getTransactionId()) ? order.getTransactionId() : "Not recorded";
-        String rxId = orDash(order.getPrescriptionId());
+        String rxId = walkin ? "Walk-in POS Sale" : orDash(order.getPrescriptionId());
+        String patientIdDisplay = walkin ? "Walk-in Customer" : orDash(order.getPatientId());
         String ageGender = "";
         if (patient != null) {
             ageGender = (patient.getAge() > 0 ? patient.getAge() + " Yrs" : "-") + " / "
@@ -356,15 +367,16 @@ public class HospitalDocuments {
             drawBrandHeader(c, "Pharmacy & Pharmaceutical Services",
                     "GSTIN: " + orDash(settings.get("gst_number")), settings);
             if (first) return drawTitleBandAndInfoStart(c, finalTitle);
-            c.text(M, 20, 9f, true, NAVY, "NIRAMAYA HOSPITALS  |  " + finalTitle + "  |  Invoice: " + finalInvoiceNo);
+            c.text(M, 20, 9f, true, NAVY, orDash(settings.get("hospital_name")) + "  |  " + finalTitle + "  |  Invoice: " + finalInvoiceNo);
             return 34f;
         });
 
         String[][] fields = {
                 {"Invoice No", finalInvoiceNo},
                 {"Invoice Date", finalInvDate},
-                {"Patient ID", orDash(order.getPatientId())},
+                {"Patient ID", patientIdDisplay},
                 {"Patient Name", finalPatientName},
+                {"Customer Mobile", walkin && notEmpty(order.getCustomerPhone()) ? order.getCustomerPhone() : "Not recorded"},
                 {"Prescribing Doctor", finalDoctor},
                 {"Prescription ID", rxId},
                 {"Pharmacy Token", finalToken},
@@ -520,7 +532,7 @@ public class HospitalDocuments {
         Flow f = new Flow((c, page, first) -> {
             drawPrescriptionHeader(c, settings, fDoctorName, fQualification, fDoctorDept, fRegNo);
             if (first) return drawTitleBandAndInfoStart(c, title);
-            c.text(M, 20, 9f, true, NAVY, "NIRAMAYA HOSPITALS  |  PRESCRIPTION  |  " + fRxId);
+            c.text(M, 20, 9f, true, NAVY, orDash(settings.get("hospital_name")) + "  |  PRESCRIPTION  |  " + fRxId);
             return 34f;
         });
 

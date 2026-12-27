@@ -320,7 +320,7 @@
   <div class="pharm-brand">
     <span style="font-size:1.6rem;">💊</span>
     <div>
-      <div>NIRAMAYA HOSPITALS</div>
+      <div data-hospital="name">NIRAMAYA HOSPITALS</div>
       <div style="font-size:0.75rem; opacity:0.8; font-weight:500;">Automated Central Pharmacy Console</div>
     </div>
     <span class="pharm-badge">Pharmacist</span>
@@ -351,6 +351,7 @@
       </div>
     </div>
 
+    <button class="btn btn-primary" onclick="openPharmPosModal()" style="font-size:0.8rem; padding:6px 14px; background:#059669; border:none; font-weight:700; box-shadow:0 4px 12px rgba(5,150,105,0.3);">🛒 + Walk-in POS Sale</button>
     <button class="btn btn-primary" onclick="openPharmacyInvoiceModal()" style="font-size:0.8rem; padding:6px 14px; background:#2563EB; border:none; font-weight:700; box-shadow:0 4px 12px rgba(37,99,235,0.3);">🧾 + Generate Pharmacy Bill</button>
     <div style="text-align:right;">
       <b id="staffName" style="display:block; font-size:0.95rem;">Pharmacist Staff</b>
@@ -1026,6 +1027,35 @@
   </div>
 </div>
 
+<!-- MODAL: WALK-IN PHARMACY POS SALE -->
+<div id="pharmPosModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:99999; align-items:center; justify-content:center; padding:16px;">
+  <div style="background:#fff; border-radius:14px; max-width:760px; width:100%; max-height:92vh; overflow-y:auto; padding:22px; box-shadow:0 24px 60px rgba(0,0,0,0.35);">
+    <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #E2E8F0; padding-bottom:12px; margin-bottom:16px;">
+      <h3 style="margin:0; font-family:'Sora'; color:var(--pharm-navy); font-size:1.15rem;">🛒 Walk-in Pharmacy POS Sale</h3>
+      <button type="button" onclick="closePharmPosModal()" style="background:#F1F5F9; border:none; border-radius:8px; padding:6px 12px; cursor:pointer; font-weight:700;">✕</button>
+    </div>
+    <form id="pharmPosForm" onsubmit="submitPharmPosSale(event)">
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px;">
+        <div><label style="font-size:0.78rem; font-weight:700;">Customer Name *</label><input type="text" id="pharmPosName" required style="width:100%; padding:8px; border:1px solid #CBD5E1; border-radius:6px;"></div>
+        <div><label style="font-size:0.78rem; font-weight:700;">Mobile Number *</label><input type="tel" id="pharmPosPhone" required style="width:100%; padding:8px; border:1px solid #CBD5E1; border-radius:6px;"></div>
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <label style="font-size:0.82rem; font-weight:800; color:var(--pharm-navy);">Medicines *</label>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="addPharmPosRow()">+ Add Medicine</button>
+      </div>
+      <div id="pharmPosItems" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;"></div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px;">
+        <div><label style="font-size:0.78rem; font-weight:700;">Payment Method</label><select id="pharmPosPayMethod" style="width:100%; padding:8px; border:1px solid #CBD5E1; border-radius:6px;"><option value="Cash">Cash</option><option value="UPI">UPI</option><option value="Card">Card</option></select></div>
+        <div style="text-align:right; align-self:end; font-size:1.1rem; font-weight:800; color:var(--pharm-emerald);">Total: <span id="pharmPosTotal">₹0.00</span></div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:10px; border-top:1px solid #E2E8F0; padding-top:14px;">
+        <button type="button" class="btn btn-secondary" onclick="closePharmPosModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary" style="background:var(--pharm-emerald); color:#fff; border:none;">Save Sale & Open Invoice PDF</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- MODAL: PRINTABLE PHARMACY TAX RECEIPT -->
 <div class="pharm-modal" id="pharmReceiptPrintModal">
   <div class="pharm-modal-box" style="max-width:720px; background:white; padding:24px;">
@@ -1518,6 +1548,94 @@
   }
 
   /* INVENTORY LOGIC */
+  async function openPharmPosModal() {
+    if (!Array.isArray(allMedicines) || allMedicines.length === 0) {
+      try { await loadInventoryTable(); } catch (e) {}
+    }
+    const box = document.getElementById('pharmPosItems');
+    if (box) box.innerHTML = '';
+    addPharmPosRow();
+    const m = document.getElementById('pharmPosModal');
+    if (m) m.style.display = 'flex';
+  }
+
+  function closePharmPosModal() {
+    const m = document.getElementById('pharmPosModal');
+    if (m) m.style.display = 'none';
+  }
+
+  function addPharmPosRow() {
+    const box = document.getElementById('pharmPosItems');
+    if (!box) return;
+    const row = document.createElement('div');
+    row.className = 'pharm-pos-row';
+    row.style.cssText = 'display:grid; grid-template-columns: 1fr 80px 100px 36px; gap:8px; align-items:center;';
+    const meds = (allMedicines || []).filter(m => m && (m.stockQuantity === undefined || m.stockQuantity > 0));
+    const options = '<option value="">-- Select Medicine --</option>' + meds.map(m => `<option value="${m.medicineId}" data-price="${(m.sellingPrice || m.unitPrice || 0)}" data-name="${(m.medicineName || '').replace(/"/g, '&quot;')}">${m.medicineName || 'Medicine'}${m.strength ? ' (' + m.strength + ')' : ''}</option>`).join('');
+    row.innerHTML = `
+      <select class="pos-med-select" onchange="onPharmPosMedChange(this)" style="padding:8px; border:1px solid #CBD5E1; border-radius:6px;">${options}</select>
+      <input type="number" class="pos-qty" min="1" value="1" title="Quantity" oninput="recalcPharmPosTotal()" style="padding:8px; border:1px solid #CBD5E1; border-radius:6px;">
+      <input type="number" class="pos-price" min="0" step="0.01" placeholder="Price" oninput="recalcPharmPosTotal()" style="padding:8px; border:1px solid #CBD5E1; border-radius:6px;">
+      <button type="button" onclick="this.parentElement.remove(); recalcPharmPosTotal();" style="background:#FEE2E2; color:#B91C1C; border:none; border-radius:6px; padding:8px; cursor:pointer; font-weight:700;">✕</button>`;
+    box.appendChild(row);
+  }
+
+  function onPharmPosMedChange(sel) {
+    const opt = sel.options[sel.selectedIndex];
+    const row = sel.closest('.pharm-pos-row');
+    if (!row) return;
+    const priceInput = row.querySelector('.pos-price');
+    if (priceInput && opt && opt.value) priceInput.value = parseFloat(opt.getAttribute('data-price') || '0').toFixed(2);
+    recalcPharmPosTotal();
+  }
+
+  function recalcPharmPosTotal() {
+    let total = 0;
+    document.querySelectorAll('#pharmPosItems .pharm-pos-row').forEach(row => {
+      const qty = parseFloat(row.querySelector('.pos-qty')?.value || '0') || 0;
+      const price = parseFloat(row.querySelector('.pos-price')?.value || '0') || 0;
+      total += qty * price;
+    });
+    const el = document.getElementById('pharmPosTotal');
+    if (el) el.textContent = '₹' + total.toFixed(2);
+  }
+
+  async function submitPharmPosSale(e) {
+    e.preventDefault();
+    const customerName = document.getElementById('pharmPosName').value.trim();
+    const customerPhone = document.getElementById('pharmPosPhone').value.trim();
+    const rows = [...document.querySelectorAll('#pharmPosItems .pharm-pos-row')];
+    const itemLines = [];
+    for (const row of rows) {
+      const sel = row.querySelector('.pos-med-select');
+      const opt = sel ? sel.options[sel.selectedIndex] : null;
+      if (!opt || !opt.value) continue;
+      const qty = parseInt(row.querySelector('.pos-qty')?.value || '0', 10);
+      const price = parseFloat(row.querySelector('.pos-price')?.value || '0');
+      if (!qty || qty <= 0 || !price || price <= 0) continue;
+      const med = (allMedicines || []).find(m => m.medicineId === opt.value);
+      const medName = med ? med.medicineName : (opt.getAttribute('data-name') || opt.textContent);
+      itemLines.push([opt.value, medName, qty, price].map(v => encodeURIComponent(String(v))).join('|'));
+    }
+    if (itemLines.length === 0) { alert('Add at least one medicine with quantity and price.'); return; }
+    const payload = {
+      customerName: customerName,
+      customerPhone: customerPhone,
+      paymentMethod: document.getElementById('pharmPosPayMethod').value,
+      itemsPayload: itemLines.join(';')
+    };
+    try {
+      const res = await fetch('/api/pharmacy/pos-sale', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Niramaya-Portal': 'pharmacy' }, body: JSON.stringify(payload) });
+      const d = await res.json();
+      if (!d.success) { alert('⚠️ ' + (d.message || 'Could not save sale')); return; }
+      closePharmPosModal();
+      e.target.reset();
+      loadPharmacyOrders();
+      loadInventoryTable();
+      window.open('/api/documents/pharmacy-invoice?orderId=' + encodeURIComponent(d.orderId), '_blank');
+    } catch (err) { alert('❌ ' + err.message); }
+  }
+
   async function loadInventoryTable() {
     try {
       const res = await fetch('/api/pharmacy/medicines');
@@ -2796,7 +2914,7 @@
             setTimeout(() => { window.print(); }, 350);
           };
         <\/script>
-      </body>
+</body>
       </html>
     `);
     printWin.document.close();
@@ -3238,6 +3356,12 @@
   window.closePharmacyInvoiceModal = closePharmacyInvoiceModal;
   window.savePharmacyInvoice = savePharmacyInvoice;
   window.printPharmacyInvoiceReceipt = printPharmacyInvoiceReceipt;
+  window.openPharmPosModal = openPharmPosModal;
+  window.closePharmPosModal = closePharmPosModal;
+  window.addPharmPosRow = addPharmPosRow;
+  window.onPharmPosMedChange = onPharmPosMedChange;
+  window.recalcPharmPosTotal = recalcPharmPosTotal;
+  window.submitPharmPosSale = submitPharmPosSale;
   window.addPharmInvoiceLineItem = addPharmInvoiceLineItem;
   window.calcPharmInvoiceTotals = calcPharmInvoiceTotals;
   window.renderPharmacyInvoicesTable = renderPharmacyInvoicesTable;
@@ -3356,6 +3480,7 @@
 <script src="assets/js/staff-id-card.js"></script>
 <script src="assets/js/mobile-responsive.js"></script>
 <script src="assets/js/live-clock-logger.js"></script>
+  <script src="/assets/js/hospital-settings.js"></script>
 </body>
 </html>
 

@@ -212,6 +212,22 @@ public class DBConnection {
                 for (String labColSql : labReportCols) {
                     try { alterStmt.execute(labColSql); } catch (Exception ignored) {}
                 }
+                // Always ensure POS / walk-in and IPD floor columns exist on existing databases
+                String[] extendedCols = {
+                        "ALTER TABLE lab_bookings ADD COLUMN patient_name VARCHAR(100)",
+                        "ALTER TABLE lab_bookings ADD COLUMN patient_phone VARCHAR(30)",
+                        "ALTER TABLE lab_bookings ADD COLUMN is_walkin INT DEFAULT 0",
+                        "ALTER TABLE lab_bookings ADD COLUMN amount DOUBLE PRECISION DEFAULT 0",
+                        "ALTER TABLE lab_bookings ADD COLUMN payment_method VARCHAR(50)",
+                        "ALTER TABLE pharmacy_orders ADD COLUMN customer_name VARCHAR(100)",
+                        "ALTER TABLE pharmacy_orders ADD COLUMN customer_phone VARCHAR(30)",
+                        "ALTER TABLE pharmacy_orders ADD COLUMN is_walkin INT DEFAULT 0",
+                        "ALTER TABLE ipd_beds ADD COLUMN floor_name VARCHAR(100)",
+                        "ALTER TABLE ipd_admissions ADD COLUMN floor_name VARCHAR(100)"
+                };
+                for (String extendedSql : extendedCols) {
+                    try { alterStmt.execute(extendedSql); } catch (Exception ignored) {}
+                }
             } catch (Exception ignored) {}
         } catch (Exception e) {
             System.err.println("[SQL Exception] DB Connection Init Warning: " + e.getMessage());
@@ -1290,6 +1306,11 @@ public class DBConnection {
                 "ALTER TABLE lab_reports ADD COLUMN report_downloaded_at VARCHAR(50);",
                 "ALTER TABLE lab_reports ADD COLUMN created_at VARCHAR(50);",
                 "ALTER TABLE lab_reports ADD COLUMN updated_at VARCHAR(50);",
+                "ALTER TABLE lab_bookings ADD COLUMN patient_name VARCHAR(100);",
+                "ALTER TABLE lab_bookings ADD COLUMN patient_phone VARCHAR(30);",
+                "ALTER TABLE lab_bookings ADD COLUMN is_walkin INT DEFAULT 0;",
+                "ALTER TABLE lab_bookings ADD COLUMN amount DOUBLE PRECISION DEFAULT 0;",
+                "ALTER TABLE lab_bookings ADD COLUMN payment_method VARCHAR(50);",
 
                 // Medicine & Pharmacy Timestamps
                 "ALTER TABLE medicines ADD COLUMN stock_updated_at VARCHAR(50);",
@@ -1302,6 +1323,13 @@ public class DBConnection {
                 "ALTER TABLE pharmacy_orders ADD COLUMN medicine_ready_at VARCHAR(50);",
                 "ALTER TABLE pharmacy_orders ADD COLUMN medicine_collected_at VARCHAR(50);",
                 "ALTER TABLE pharmacy_orders ADD COLUMN invoice_downloaded_at VARCHAR(50);",
+                "ALTER TABLE pharmacy_orders ADD COLUMN customer_name VARCHAR(100);",
+                "ALTER TABLE pharmacy_orders ADD COLUMN customer_phone VARCHAR(30);",
+                "ALTER TABLE pharmacy_orders ADD COLUMN is_walkin INT DEFAULT 0;",
+
+                // IPD Floor / Walk-in Support
+                "ALTER TABLE ipd_beds ADD COLUMN floor_name VARCHAR(100);",
+                "ALTER TABLE ipd_admissions ADD COLUMN floor_name VARCHAR(100);",
 
                 // Online Consultation Timestamps & Meeting Lifecycle
                 "ALTER TABLE online_consultation ADD COLUMN scheduled_start VARCHAR(50);",
