@@ -281,7 +281,7 @@ public class StaffDAO {
         pharm.setEmergencyContact("+91 98765 43220");
         list.add(pharm);
 
-        Staff adm = new Staff("EMP-000004", "Administrator", "Hospital Administrator", "admin@niramaya.health", "+91 98765 43200", "Administration", "Chief Operations Officer", "Active");
+        Staff adm = new Staff("EMP-000004", "Administrator", "Hospital Administrator", "srivatsanrterm28j@gmail.com", "+91 98765 43200", "Administration", "Chief Operations Officer", "Active");
         adm.setOfficeExtension("Ext: 1004");
         adm.setQualification("MBA (Hospital Mgmt)");
         adm.setExperience("15 Yrs");

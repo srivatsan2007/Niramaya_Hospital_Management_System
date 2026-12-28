@@ -612,7 +612,7 @@ public class AppointmentDAO {
             // 4. Log to activity logs
             try {
                 String logId = "LOG-" + (100000 + new java.util.Random().nextInt(900000));
-                String logSql = "INSERT INTO activity_logs (log_id, user_id, user_name, role, module, action, status, ip_address, created_at) VALUES (?, 'admin@niramaya.health', 'Hospital Admin', 'Administrator', 'BILLING_COUNTER', ?, 'Success', '127.0.0.1', ?)";
+                String logSql = "INSERT INTO activity_logs (log_id, user_id, user_name, role, module, action, status, ip_address, created_at) VALUES (?, 'srivatsanrterm28j@gmail.com', 'Hospital Admin', 'Administrator', 'BILLING_COUNTER', ?, 'Success', '127.0.0.1', ?)";
                 try (PreparedStatement psLog = conn.prepareStatement(logSql)) {
                     psLog.setString(1, logId);
                     psLog.setString(2, "Counter Payment Collected & Verified for " + patientId + " (" + appointmentId + ")");

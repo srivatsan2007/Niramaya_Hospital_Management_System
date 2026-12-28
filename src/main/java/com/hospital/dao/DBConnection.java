@@ -892,14 +892,14 @@ public class DBConnection {
                             "('doctor@niramaya.health', 'demo1234', 'doctor', 'Dr. Ananya Rao', '+91 98765 43211'), " +
                             "('labtech@tech.in', 'demo1234', 'technician', 'Senior Pathology Specialist', '+91 98765 43213'), " +
                             "('pharmacy@niramaya.health', 'demo1234', 'pharmacy', 'Chief Pharmacist', '+91 98765 43214'), " +
-                            "('admin@niramaya.health', 'demo1234', 'admin', 'Hospital Admin', '+91 98765 43212') ON CONFLICT (email) DO NOTHING;");
+                            "('srivatsanrterm28j@gmail.com', 'admin@123', 'admin', 'Hospital Admin', '+91 98765 43212') ON CONFLICT (email) DO NOTHING;");
                 } else {
                     stmt.execute("INSERT OR IGNORE INTO users (email, password, role, name, phone) VALUES " +
                             "('patient@niramaya.health', 'demo1234', 'patient', 'SRIVATSAN R', '+91 98765 43210'), " +
                             "('doctor@niramaya.health', 'demo1234', 'doctor', 'Dr. Ananya Rao', '+91 98765 43211'), " +
                             "('labtech@tech.in', 'demo1234', 'technician', 'Senior Pathology Specialist', '+91 98765 43213'), " +
                             "('pharmacy@niramaya.health', 'demo1234', 'pharmacy', 'Chief Pharmacist', '+91 98765 43214'), " +
-                            "('admin@niramaya.health', 'demo1234', 'admin', 'Hospital Admin', '+91 98765 43212');");
+                            "('srivatsanrterm28j@gmail.com', 'admin@123', 'admin', 'Hospital Admin', '+91 98765 43212');");
                 }
             } catch (Exception ignored) {}
 
@@ -1773,13 +1773,13 @@ public class DBConnection {
                             "('EMP-000001', 'Doctor', 'Dr. Ananya Rao', 'doctor@niramaya.health', '+91 98765 43211', 'Cardiology', 'Senior Cardiologist', 'MD Cardiology', '12 Years', 'Active', '2022-03-15', 'O+'), " +
                             "('EMP-000002', 'Pharmacist', 'Chief Pharmacist', 'pharmacy@niramaya.health', '+91 98765 43214', 'Pharmacy & Inventory', 'Lead Pharmacist', 'B.Pharm', '7 Years', 'Active', '2023-01-10', 'A+'), " +
                             "('EMP-000003', 'Laboratory Technician', 'Senior Pathology Specialist', 'labtech@tech.in', '+91 98765 43213', 'Pathology & Diagnostics', 'Lab Officer', 'M.Sc Pathology', '9 Years', 'Active', '2022-08-01', 'B+'), " +
-                            "('EMP-000004', 'Administrator', 'Hospital Admin', 'admin@niramaya.health', '+91 98765 43212', 'Hospital Operations', 'Super Admin', 'MBA Healthcare', '15 Years', 'Active', '2020-01-01', 'AB+') ON CONFLICT (employee_code) DO NOTHING;");
+                            "('EMP-000004', 'Administrator', 'Hospital Admin', 'srivatsanrterm28j@gmail.com', '+91 98765 43212', 'Hospital Operations', 'Super Admin', 'MBA Healthcare', '15 Years', 'Active', '2020-01-01', 'AB+') ON CONFLICT (employee_code) DO NOTHING;");
                 } else {
                     stmt.execute("INSERT OR IGNORE INTO staff (employee_code, role, full_name, email, mobile, department, designation, qualification, experience, status, joining_date, blood_group) VALUES " +
                             "('EMP-000001', 'Doctor', 'Dr. Ananya Rao', 'doctor@niramaya.health', '+91 98765 43211', 'Cardiology', 'Senior Cardiologist', 'MD Cardiology', '12 Years', 'Active', '2022-03-15', 'O+'), " +
                             "('EMP-000002', 'Pharmacist', 'Chief Pharmacist', 'pharmacy@niramaya.health', '+91 98765 43214', 'Pharmacy & Inventory', 'Lead Pharmacist', 'B.Pharm', '7 Years', 'Active', '2023-01-10', 'A+'), " +
                             "('EMP-000003', 'Laboratory Technician', 'Senior Pathology Specialist', 'labtech@tech.in', '+91 98765 43213', 'Pathology & Diagnostics', 'Lab Officer', 'M.Sc Pathology', '9 Years', 'Active', '2022-08-01', 'B+'), " +
-                            "('EMP-000004', 'Administrator', 'Hospital Admin', 'admin@niramaya.health', '+91 98765 43212', 'Hospital Operations', 'Super Admin', 'MBA Healthcare', '15 Years', 'Active', '2020-01-01', 'AB+');");
+                            "('EMP-000004', 'Administrator', 'Hospital Admin', 'srivatsanrterm28j@gmail.com', '+91 98765 43212', 'Hospital Operations', 'Super Admin', 'MBA Healthcare', '15 Years', 'Active', '2020-01-01', 'AB+');");
                 }
             } catch (Exception e) { System.err.println("[SQL SEED] staff: " + e.getMessage()); }
 
@@ -1858,11 +1858,11 @@ public class DBConnection {
                 if (isPostgreSQL()) {
                     stmt.execute("INSERT INTO activity_logs (log_id, user_id, user_name, role, module, action, status, ip_address, created_at) VALUES " +
                             "('LOG-1001', 'patient@niramaya.health', 'Rekha Prasad', 'Patient', 'AUTH', 'User Login Successful', 'Success', '127.0.0.1', '2026-08-03 09:30:00'), " +
-                            "('LOG-1002', 'admin@niramaya.health', 'Hospital Admin', 'Administrator', 'DATABASE_MANAGER', 'Admin Console Accessed', 'Success', '127.0.0.1', '2026-08-03 09:31:00') ON CONFLICT (log_id) DO NOTHING;");
+                            "('LOG-1002', 'srivatsanrterm28j@gmail.com', 'Hospital Admin', 'Administrator', 'DATABASE_MANAGER', 'Admin Console Accessed', 'Success', '127.0.0.1', '2026-08-03 09:31:00') ON CONFLICT (log_id) DO NOTHING;");
                 } else {
                     stmt.execute("INSERT OR IGNORE INTO activity_logs (log_id, user_id, user_name, role, module, action, status, ip_address, created_at) VALUES " +
                             "('LOG-1001', 'patient@niramaya.health', 'Rekha Prasad', 'Patient', 'AUTH', 'User Login Successful', 'Success', '127.0.0.1', '2026-08-03 09:30:00'), " +
-                            "('LOG-1002', 'admin@niramaya.health', 'Hospital Admin', 'Administrator', 'DATABASE_MANAGER', 'Admin Console Accessed', 'Success', '127.0.0.1', '2026-08-03 09:31:00');");
+                            "('LOG-1002', 'srivatsanrterm28j@gmail.com', 'Hospital Admin', 'Administrator', 'DATABASE_MANAGER', 'Admin Console Accessed', 'Success', '127.0.0.1', '2026-08-03 09:31:00');");
                 }
             } catch (Exception e) { System.err.println("[SQL SEED] activity_logs: " + e.getMessage()); }
 
