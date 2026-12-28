@@ -16,11 +16,12 @@ bin/
 .DS_Store
 Thumbs.db
 
-# Generated reports and scratch source files
-Reports/*.pdf
-Reports/*.html
-public/Reports/*.pdf
-public/Reports/*.html
+# Local database, generated reports, backups and scratch source files
+niramaya_hospitals.db
+niramaya_hospitals.db-*
+Reports/
+public/Reports/
+Backups/
 sources_win.txt
 sources_linux.txt
 

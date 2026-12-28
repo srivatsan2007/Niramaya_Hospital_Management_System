@@ -5,7 +5,7 @@ WORKDIR /app
 COPY . .
 
 # Compile all Java source files with classpath jars
-RUN mkdir -p out Reports public/Reports && \
+RUN mkdir -p out && \
     javac -cp "lib/*" -d out $(find src -name "*.java")
 
 # Final lightweight runtime image
@@ -16,9 +16,8 @@ WORKDIR /app
 COPY --from=builder /app/out ./out
 COPY --from=builder /app/lib ./lib
 COPY --from=builder /app/public ./public
-COPY --from=builder /app/Reports ./Reports
-COPY --from=builder /app/niramaya_hospitals.db ./niramaya_hospitals.db
-RUN mkdir -p out Reports public/Reports && chmod -R 777 Reports public/Reports
+COPY --from=builder /app/config ./config
+RUN mkdir -p Reports public/Reports Backups && chmod -R 750 Reports public/Reports Backups
 
 ENV PORT=8080
 EXPOSE 8080 10000

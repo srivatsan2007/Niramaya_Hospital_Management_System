@@ -228,6 +228,18 @@ public class DBConnection {
                 for (String extendedSql : extendedCols) {
                     try { alterStmt.execute(extendedSql); } catch (Exception ignored) {}
                 }
+
+                // Keep the existing receptionist demo login available after removing the in-memory demo user map.
+                if (isPostgreSQL()) {
+                    try { alterStmt.execute("INSERT INTO users (email, password, role, name, phone) VALUES " +
+                            "('reception@niramaya.health', 'demo1234', 'receptionist', 'Ramesh Verma', '+91 98765 43221'), " +
+                            "('receptionist@niramaya.health', 'demo1234', 'receptionist', 'Ramesh Verma', '+91 98765 43221') " +
+                            "ON CONFLICT (email) DO NOTHING"); } catch (Exception ignored) {}
+                } else {
+                    try { alterStmt.execute("INSERT OR IGNORE INTO users (email, password, role, name, phone) VALUES " +
+                            "('reception@niramaya.health', 'demo1234', 'receptionist', 'Ramesh Verma', '+91 98765 43221'), " +
+                            "('receptionist@niramaya.health', 'demo1234', 'receptionist', 'Ramesh Verma', '+91 98765 43221')"); } catch (Exception ignored) {}
+                }
             } catch (Exception ignored) {}
         } catch (Exception e) {
             System.err.println("[SQL Exception] DB Connection Init Warning: " + e.getMessage());

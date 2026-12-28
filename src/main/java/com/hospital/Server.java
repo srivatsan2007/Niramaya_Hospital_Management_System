@@ -4,6 +4,7 @@ import com.hospital.dao.*;
 import com.hospital.model.*;
 import com.hospital.service.*;
 import com.hospital.security.PasswordUtil;
+import com.hospital.security.RateLimiter;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -88,6 +89,18 @@ public class Server {
 
     private static final Map<String, SessionInfo> SESSIONS = new ConcurrentHashMap<>();
     private static final SecureRandom SESSION_RANDOM = new SecureRandom();
+    private static final SecureRandom OTP_RANDOM = new SecureRandom();
+
+    private static String generateSixDigitOtp() {
+        return String.format("%06d", OTP_RANDOM.nextInt(1_000_000));
+    }
+
+    private static void invalidateSessionsForEmail(String email) {
+        if (email == null || email.trim().isEmpty()) return;
+        String target = email.trim();
+        SESSIONS.entrySet().removeIf(e -> e.getValue() != null && e.getValue().email != null
+                && e.getValue().email.equalsIgnoreCase(target));
+    }
     // Each portal role has its own session cookie, so a login on one dashboard
     // (for example patient or doctor) does not replace a nurse or admin session.
     private static final String SESSION_COOKIE_PREFIX = "NIRAMAYA_SESSION_";
@@ -322,45 +335,167 @@ public class Server {
         exchange.close();
     }
 
+    private static boolean roleIn(String role, String... allowed) {
+        for (String a : allowed) {
+            if (a.equals(role)) return true;
+        }
+        return false;
+    }
+
+    private static boolean isPatient(SessionInfo s) {
+        return s != null && "patient".equals(normalizeRoleName(s.role));
+    }
+
+    private static String ownPatientId(SessionInfo s) {
+        return s != null && s.userId != null ? s.userId.trim() : "";
+    }
+
+    private static boolean appointmentBelongsToPatient(String appointmentId, String patientId) {
+        if (appointmentId == null || appointmentId.trim().isEmpty() || patientId == null || patientId.trim().isEmpty()) return false;
+        String id = appointmentId.trim();
+        String plain = id.startsWith("#") ? id.substring(1) : id;
+        try (Connection conn = DBConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT 1 FROM appointments WHERE (appointment_id = ? OR appointment_id = ?) AND LOWER(patient_id) = LOWER(?) LIMIT 1")) {
+            ps.setString(1, id);
+            ps.setString(2, plain);
+            ps.setString(3, patientId.trim());
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean consultationAssignedToSession(OnlineConsultation c, SessionInfo s) {
+        if (c == null || s == null) return false;
+        String role = normalizeRoleName(s.role);
+        String uid = s.userId == null ? "" : s.userId.trim();
+        if (uid.isEmpty()) return false;
+        if ("patient".equals(role)) return uid.equalsIgnoreCase(c.getPatientId());
+        if ("doctor".equals(role)) return uid.equalsIgnoreCase(c.getDoctorId());
+        return false;
+    }
+
+    private static boolean doctorHasPatient(SessionInfo s, String patientId) {
+        if (s == null || patientId == null || patientId.trim().isEmpty()) return false;
+        String doctorId = s.userId == null ? "" : s.userId.trim();
+        if (doctorId.isEmpty()) return false;
+        try (Connection conn = DBConnection.getConnection()) {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT 1 FROM appointments WHERE LOWER(patient_id) = LOWER(?) AND LOWER(doctor_id) = LOWER(?) LIMIT 1")) {
+                ps.setString(1, patientId.trim());
+                ps.setString(2, doctorId);
+                try (ResultSet rs = ps.executeQuery()) { if (rs.next()) return true; }
+            }
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT 1 FROM online_consultation WHERE LOWER(patient_id) = LOWER(?) AND LOWER(doctor_id) = LOWER(?) LIMIT 1")) {
+                ps.setString(1, patientId.trim());
+                ps.setString(2, doctorId);
+                try (ResultSet rs = ps.executeQuery()) { if (rs.next()) return true; }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
     private static boolean roleAllowed(String path, String method, String rawRole) {
         String r = normalizeRoleName(rawRole);
+        String m = method == null ? "" : method.toUpperCase(Locale.ROOT);
         if (r.isEmpty()) return false;
-        if (r.contains("admin")) return true;
 
-        if (path.equals("/api/doctors") || path.startsWith("/api/doctors/")) return false;
-        if (path.startsWith("/api/debug/")) return false;
-        if (path.startsWith("/api/admin/db-manager")) return false;
-        if (path.startsWith("/api/receptionist/")) return r.equals("receptionist");
-        if (path.startsWith("/api/admin/")) {
-            return r.equals("receptionist") && path.equals("/api/admin/mark-appointment-paid");
+        // Public auth utility routes that need a valid session but no specific role.
+        if (path.equals("/api/dashboard-stats") || path.equals("/api/auth/session")
+                || path.equals("/api/account/settings") || path.equals("/api/hospital/settings")) {
+            return isStaffPortalRole(r) || r.equals("patient");
         }
-        if (path.equals("/api/ipd/add-floor") || path.equals("/api/ipd/add-room")) return r.equals("admin");
-        if (path.equals("/api/lab/pos-booking")) return r.equals("technician");
-        if (path.startsWith("/api/nurse/")) return r.equals("nurse");
-        if (path.startsWith("/api/doctor/")) {
-            if (path.equals("/api/doctor/availability")) return true;
-            return r.equals("doctor");
+        if (path.equals("/api/activity-logs")) return "GET".equals(m) ? r.equals("admin") : (isStaffPortalRole(r) || r.equals("patient"));
+        if (path.equals("/api/user-timestamps")) return r.equals("admin");
+        if (path.equals("/api/staff/profile")) return roleIn(r, "doctor", "nurse", "pharmacy", "technician", "admin");
+
+        // Appointments and prescriptions.
+        if (path.equals("/api/appointments")) return roleIn(r, "patient", "doctor", "nurse", "receptionist", "admin");
+        if (path.equals("/api/appointment/approve")) return roleIn(r, "doctor", "admin");
+        if (path.equals("/api/appointment/cancel")) return roleIn(r, "patient", "doctor", "admin", "receptionist");
+        if (path.equals("/api/appointment/status")) return roleIn(r, "doctor", "admin", "receptionist");
+        if (path.equals("/api/prescriptions")) {
+            if ("POST".equals(m)) return roleIn(r, "doctor", "admin");
+            return roleIn(r, "patient", "doctor", "nurse", "pharmacy", "admin");
         }
-        if (path.startsWith("/api/pharmacy/")) {
-            switch (path) {
-                case "/api/pharmacy/add-medicine":
-                case "/api/pharmacy/edit-medicine":
-                case "/api/pharmacy/delete-medicine":
-                case "/api/pharmacy/update-stock":
-                case "/api/pharmacy/update-status":
-                case "/api/pharmacy/complete-order":
-                case "/api/pharmacy/generate-bill":
-                case "/api/pharmacy/set-price":
-                case "/api/pharmacy/notifications":
-                case "/api/pharmacy/pos-sale":
-                    return r.equals("pharmacy");
-                default:
-                    return true;
-            }
-        }
-        if (path.equals("/api/lab/complete-test")) return r.equals("technician");
+        if (path.equals("/api/doctor/prescribe")) return "POST".equals(m) && roleIn(r, "doctor", "admin");
+        if (path.equals("/api/patients")) return roleIn(r, "doctor", "nurse", "receptionist", "pharmacy", "technician", "admin");
+
+        // Patient portal APIs always use the signed-in patient's own ID.
         if (path.startsWith("/api/patient/")) return r.equals("patient");
-        return true;
+
+        // Doctor routes.
+        if (path.startsWith("/api/doctor/")) {
+            if (path.equals("/api/doctor/availability")) return roleIn(r, "patient", "doctor", "nurse", "receptionist", "admin");
+            if (path.equals("/api/doctor/toggle-availability") || path.equals("/api/doctor/update") || path.equals("/api/doctor/delete")) return roleIn(r, "doctor", "admin");
+            if (path.equals("/api/doctor/patient-vitals")) return roleIn(r, "doctor", "nurse", "admin");
+            if (path.equals("/api/doctor/todays-patients") || path.equals("/api/doctor/completed-consultations") || path.equals("/api/doctor/complete-consultation")) return roleIn(r, "doctor", "admin");
+            return false;
+        }
+
+        // Nurse routes.
+        if (path.startsWith("/api/nurse/")) return roleIn(r, "nurse", "admin");
+
+        // Laboratory routes.
+        if (path.equals("/api/lab/bookings")) return roleIn(r, "patient", "doctor", "technician", "receptionist", "admin");
+        if (path.equals("/api/lab/payments") || path.equals("/api/lab/pay")) return roleIn(r, "patient", "technician", "admin");
+        if (path.equals("/api/lab/reports")) {
+            if ("POST".equals(m)) return roleIn(r, "technician", "admin");
+            return roleIn(r, "patient", "doctor", "technician", "admin");
+        }
+        if (path.equals("/api/lab/pos-booking") || path.equals("/api/lab/complete-test")) return roleIn(r, "technician", "admin");
+        if (path.equals("/api/lab/todays-orders")) return roleIn(r, "technician", "admin");
+        if (path.equals("/api/lab/completed-reports")) return roleIn(r, "patient", "technician", "admin");
+
+        // Pharmacy routes.
+        if (path.equals("/api/pharmacy/orders")) return "POST".equals(m) ? roleIn(r, "patient", "pharmacy", "admin") : roleIn(r, "patient", "doctor", "pharmacy", "admin");
+        if (path.equals("/api/pharmacy/order-items") || path.equals("/api/pharmacy/invoice")) return roleIn(r, "patient", "doctor", "pharmacy", "admin");
+        if (path.equals("/api/pharmacy/pay")) return roleIn(r, "patient", "pharmacy", "admin");
+        if (path.equals("/api/pharmacy/medicines") || path.equals("/api/pharmacy/available-medicines")) return roleIn(r, "patient", "doctor", "nurse", "pharmacy", "technician", "admin");
+        if (path.startsWith("/api/pharmacy/")) return roleIn(r, "pharmacy", "admin");
+
+        // Admin and reception routes. Admin is allowed only on explicit paths.
+        if (path.equals("/api/admin/mark-appointment-paid")) return roleIn(r, "admin", "receptionist");
+        if (path.startsWith("/api/admin/")) return r.equals("admin");
+        if (path.startsWith("/api/receptionist/")) return roleIn(r, "receptionist", "admin");
+        if (path.startsWith("/api/debug/")) return false;
+
+        // Reports, IPD and follow-up routes.
+        if (path.equals("/api/daily-report/send") || path.equals("/api/daily-reports")) return roleIn(r, "doctor", "nurse", "technician", "pharmacy", "admin");
+        if (path.equals("/api/operation-reports") || path.equals("/api/operation-reports/update-status")) return roleIn(r, "doctor", "nurse", "admin");
+        if (path.equals("/api/birth-reports")) return roleIn(r, "doctor", "nurse", "admin");
+        if (path.equals("/api/ipd/add-floor") || path.equals("/api/ipd/add-room")) return r.equals("admin");
+        if (path.equals("/api/ipd/beds") || path.equals("/api/ipd/admissions") || path.equals("/api/ipd/discharge")) return roleIn(r, "doctor", "nurse", "receptionist", "admin");
+        if (path.equals("/api/ipd/followups")) return "GET".equals(m) ? roleIn(r, "patient", "doctor", "nurse", "receptionist", "admin") : roleIn(r, "doctor", "nurse", "receptionist", "admin");
+        if (path.equals("/api/ipd/followups/update")) return roleIn(r, "doctor", "nurse", "receptionist", "admin");
+        if (path.equals("/api/ipd/followups/schedule-appointment")) return roleIn(r, "doctor", "receptionist", "admin");
+        if (path.startsWith("/api/ipd/")) return false;
+
+        // Queue routes.
+        if (path.equals("/api/queue/overview")) return roleIn(r, "admin", "receptionist");
+        if (path.equals("/api/queue/doctor")) return roleIn(r, "doctor", "admin");
+        if (path.equals("/api/queue/nurse")) return roleIn(r, "nurse", "admin");
+        if (path.equals("/api/queue/lab")) return roleIn(r, "technician", "admin");
+        if (path.equals("/api/queue/pharmacy")) return roleIn(r, "pharmacy", "admin");
+        if (path.equals("/api/queue/patient")) return r.equals("patient");
+
+        // Telemedicine: only the assigned doctor and patient may use their own consultation endpoints.
+        if (path.equals("/api/telemedicine/referral")) return r.equals("doctor");
+        if (path.equals("/api/telemedicine/notes")) return "GET".equals(m) ? roleIn(r, "patient", "doctor") : r.equals("doctor");
+        if (path.equals("/api/telemedicine/consultations") || path.equals("/api/telemedicine/meeting")
+                || path.equals("/api/telemedicine/chat") || path.equals("/api/telemedicine/patient-history")) return roleIn(r, "patient", "doctor");
+        if (path.startsWith("/api/telemedicine/")) return false;
+
+        // Document downloads are restricted by document type. Handler also checks patient ownership.
+        if (path.equals("/api/documents/lab-report")) return roleIn(r, "patient", "doctor", "technician", "admin");
+        if (path.startsWith("/api/documents/")) return roleIn(r, "patient", "doctor", "pharmacy", "admin");
+
+        // Public API and unknown routes are denied here.
+        return false;
     }
 
     private static void migrateLegacyPassword(String email, String rawPassword) {
@@ -390,28 +525,51 @@ public class Server {
         } catch (Exception ignored) {}
     }
 
-    private static final Map<String, DemoUser> USERS = new HashMap<>();
-    static {
-        USERS.put("patient@niramaya.health", new DemoUser("demo1234", "patient", "SRIVATSAN R", "28", "Male", "62",
-                "165", "+91 98765 43210", "PT100842", false));
-        USERS.put("doctor@niramaya.health", new DemoUser("demo1234", "doctor", "Dr. Ananya Rao", "38", "Female", "58",
-                "168", "+91 98765 43211", "DOC10084", false));
-        USERS.put("nurse@niramaya.health", new DemoUser("demo1234", "nurse", "Nurse Priya Sharma", "28", "Female", "55",
-                "163", "+91 98765 43217", "NUR10084", false));
-        USERS.put("priya@nurse.in", new DemoUser("demo1234", "nurse", "Nurse Priya Sharma", "28", "Female", "55",
-                "163", "+91 98765 43217", "NUR10084", false));
-        USERS.put("labtech@tech.in", new DemoUser("demo1234", "technician", "Senior Pathology Specialist", "35", "Male",
-                "72", "174", "+91 98765 43213", "TECH10084", false));
-        USERS.put("tech@niramaya.health", new DemoUser("demo1234", "technician", "Senior Pathology Specialist", "35", "Male",
-                "72", "174", "+91 98765 43213", "TECH10084", false));
-        USERS.put("pharmacy@niramaya.health", new DemoUser("demo1234", "pharmacy", "Chief Pharmacist", "36", "Male",
-                "70", "172", "+91 98765 43214", "PHA10084", false));
-        USERS.put("admin@niramaya.health", new DemoUser("demo1234", "admin", "Hospital Admin", "42", "Male", "75",
-                "175", "+91 98765 43212", "ADM10084", false));
-        USERS.put("reception@niramaya.health", new DemoUser("demo1234", "receptionist", "Ramesh Verma", "32", "Male", "68",
-                "172", "+91 98765 43221", "EMP-000005", false));
-        USERS.put("receptionist@niramaya.health", new DemoUser("demo1234", "receptionist", "Ramesh Verma", "32", "Male", "68",
-                "172", "+91 98765 43221", "EMP-000005", false));
+    private static String clientIp(HttpExchange exchange) {
+        if (exchange == null) return "unknown";
+        if (RateLimiter.trustForwardedFor()) {
+            String forwarded = exchange.getRequestHeaders().getFirst("X-Forwarded-For");
+            if (forwarded != null && !forwarded.trim().isEmpty()) {
+                return forwarded.split(",")[0].trim();
+            }
+        }
+        try {
+            if (exchange.getRemoteAddress() != null && exchange.getRemoteAddress().getAddress() != null) {
+                return exchange.getRemoteAddress().getAddress().getHostAddress();
+            }
+        } catch (Exception ignored) {}
+        return "unknown";
+    }
+
+    private static String rateLimitUserKey(SessionInfo s, HttpExchange exchange) {
+        if (s == null) return "ip:" + clientIp(exchange);
+        String userId = s.userId == null ? "" : s.userId.trim();
+        String email = s.email == null ? "" : s.email.trim().toLowerCase(Locale.ROOT);
+        if (userId.isEmpty()) userId = email;
+        if (email.isEmpty()) return "user:" + userId;
+        return "user:" + userId + "|" + email;
+    }
+
+    private static String specificRateLimitCategory(String path, String method) {
+        if ("POST".equalsIgnoreCase(method)) {
+            if (path.equals("/api/appointments")) return "booking";
+            if (path.equals("/api/pharmacy/pay") || path.equals("/api/lab/pay") || path.equals("/api/lab/payments")
+                    || path.equals("/api/receptionist/mark-appointment-paid")
+                    || path.equals("/api/admin/mark-appointment-paid")) return "payment";
+        }
+        return null;
+    }
+
+    private static void sendRateLimit(HttpExchange exchange, RateLimiter.Decision decision, String category) throws IOException {
+        long retry = Math.max(1L, decision.retryAfterSeconds);
+        exchange.getResponseHeaders().set("Retry-After", String.valueOf(retry));
+        exchange.getResponseHeaders().set("X-RateLimit-Limit", String.valueOf(decision.limit));
+        exchange.getResponseHeaders().set("X-RateLimit-Remaining", String.valueOf(decision.remaining));
+        String message = "Too many requests. Please try again in " + retry + " seconds.";
+        String json = String.format(
+                "{\"success\":false,\"rateLimited\":true,\"category\":\"%s\",\"limit\":%d,\"retryAfterSeconds\":%d,\"message\":\"%s\"}",
+                escape(category), decision.limit, retry, escape(message));
+        send(exchange, 429, "application/json", json);
     }
 
     private static final com.sun.net.httpserver.Filter requestLoggerFilter = new com.sun.net.httpserver.Filter() {
@@ -420,6 +578,23 @@ public class Server {
             System.out.println("[HTTP REQ] " + new Date() + " | Method: " + exchange.getRequestMethod() + " | URI: " + exchange.getRequestURI());
             String path = exchange.getRequestURI() != null ? exchange.getRequestURI().getPath() : null;
             String method = exchange.getRequestMethod();
+            if (path != null && path.startsWith("/api/") && !RateLimiter.isExcludedPath(path)) {
+                SessionInfo rateSession = getSession(exchange);
+                String rateIdentity = rateLimitUserKey(rateSession, exchange);
+                RateLimiter.Decision generalLimit = RateLimiter.check("general", rateIdentity);
+                if (!generalLimit.allowed) {
+                    sendRateLimit(exchange, generalLimit, "general");
+                    return;
+                }
+                String specificCategory = specificRateLimitCategory(path, method);
+                if (specificCategory != null) {
+                    RateLimiter.Decision specificLimit = RateLimiter.check(specificCategory, rateIdentity);
+                    if (!specificLimit.allowed) {
+                        sendRateLimit(exchange, specificLimit, specificCategory);
+                        return;
+                    }
+                }
+            }
             if (path != null && path.startsWith("/api/") && !isPublicApiPath(path, method)) {
                 SessionInfo session = getSession(exchange);
                 if (session == null) {
@@ -693,11 +868,27 @@ public class Server {
                 return;
             }
 
-            // Generated medical reports need a signed-in user
+            // Generated medical reports need a signed-in user and a valid role.
             boolean isReportRequest = requestPath.startsWith("/Reports/") || requestPath.startsWith("/reports/");
-            if (isReportRequest && getSession(exchange) == null) {
-                send(exchange, 401, "application/json", "{\"success\":false,\"authRequired\":true,\"message\":\"Please sign in to view reports.\"}");
-                return;
+            boolean patientReportRequest = false;
+            boolean reportDynamicAuthorized = false;
+            if (isReportRequest) {
+                SessionInfo reportSession = getSession(exchange);
+                if (reportSession == null) {
+                    send(exchange, 401, "application/json", "{\"success\":false,\"authRequired\":true,\"message\":\"Please sign in to view reports.\"}");
+                    return;
+                }
+                String reportRole = normalizeRoleName(reportSession.role);
+                if (requestPath.toLowerCase(Locale.ROOT).contains("backup")) {
+                    send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"Backup files cannot be downloaded from this path.\"}");
+                    return;
+                }
+                if ("patient".equals(reportRole)) {
+                    patientReportRequest = true;
+                } else if (!isStaffPortalRole(reportRole)) {
+                    send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You do not have permission to view reports.\"}");
+                    return;
+                }
             }
 
             // Remove leading slash for safe cross-platform resolution
@@ -790,6 +981,7 @@ public class Server {
                                 send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only access your own documents.\"}");
                                 return;
                             }
+                            reportDynamicAuthorized = true;
                             File gen = com.hospital.service.PDFGenerator.generateReportPDF(rep, null);
                             if (gen != null && gen.exists()) {
                                 filePath = gen.toPath();
@@ -818,6 +1010,7 @@ public class Server {
                                 send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only access your own documents.\"}");
                                 return;
                             }
+                            reportDynamicAuthorized = true;
                             List<com.hospital.model.PharmacyOrderItem> items = pharmacyOrderDAO.getOrderItems(ord.getOrderId());
                             File gen = com.hospital.service.PDFGenerator.generatePharmacyInvoicePDF(ord, items, null, null);
                             if (gen != null && gen.exists()) {
@@ -835,6 +1028,7 @@ public class Server {
                                 send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only access your own documents.\"}");
                                 return;
                             }
+                            reportDynamicAuthorized = true;
                             File gen = com.hospital.service.PDFGenerator.generatePrescriptionPDF(rx);
                             if (gen != null && gen.exists()) {
                                 filePath = gen.toPath();
@@ -849,6 +1043,10 @@ public class Server {
                 }
             }
 
+            if (patientReportRequest && !reportDynamicAuthorized) {
+                send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only access your own documents.\"}");
+                return;
+            }
             if (!Files.exists(filePath) || Files.isDirectory(filePath)) {
                 send(exchange, 404, "text/plain", "404 Not Found");
                 return;
@@ -972,6 +1170,12 @@ public class Server {
                 return;
             }
 
+            RateLimiter.Decision loginLimit = RateLimiter.check("login", "account:" + email + "|ip:" + clientIp(exchange));
+            if (!loginLimit.allowed) {
+                sendRateLimit(exchange, loginLimit, "login");
+                return;
+            }
+
             // 1. Strict Server-Side Daily Failed Login Lockout Check (Asia/Kolkata timezone)
             if (loginSecurityDAO.isAccountLocked(email)) {
                 String lockMsg = "You have reached the maximum of 5 failed login attempts for today. Please try again tomorrow.";
@@ -989,18 +1193,6 @@ public class Server {
             String userId = "";
             String age = "30";
             String gender = "Male";
-
-            // 0. Check for Demo Accounts
-            if (USERS.containsKey(email)) {
-                DemoUser user = USERS.get(email);
-                if (PasswordUtil.verify(password, user.password)) {
-                    authenticated = true;
-                    role = user.role;
-                    name = user.name;
-                    phone = user.phone;
-                    userId = user.patientId;
-                }
-            }
 
             // Smart role-guided lookup to find matching user on the very first query
             boolean isPatientPortal = "patient".equals(portal);
@@ -1185,6 +1377,15 @@ public class Server {
                         userId = staffMember.getEmployeeCode();
                     }
                 }
+            }
+
+            // Hardcoded default admin credentials are not accepted. Admin accounts must use a real password.
+            if (authenticated && "admin".equals(normalizeRoleName(role)) && "demo1234".equals(password)) {
+                authenticated = false;
+                role = "";
+                name = "";
+                phone = "";
+                userId = "";
             }
 
             if (authenticated) {
@@ -1599,6 +1800,7 @@ public class Server {
     static class AppointmentsHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
+            SessionInfo apptSession = getSession(exchange);
             if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
                 String query = exchange.getRequestURI().getQuery();
                 String patientId = query != null && query.contains("patientId=")
@@ -1607,6 +1809,10 @@ public class Server {
                 String doctorId = query != null && query.contains("doctorId=")
                         ? query.split("doctorId=")[1].split("&")[0]
                         : "";
+                if (isPatient(apptSession)) {
+                    patientId = ownPatientId(apptSession);
+                    doctorId = "";
+                }
 
                 List<Appointment> list;
                 if (!patientId.isEmpty()) {
@@ -1624,6 +1830,13 @@ public class Server {
 
                 String apptId = fields.getOrDefault("appointmentId", "TK-" + (100000 + new Random().nextInt(900000)));
                 String pId = fields.getOrDefault("patientId", "");
+                if (isPatient(apptSession)) {
+                    pId = ownPatientId(apptSession);
+                    if (pId.isEmpty()) {
+                        send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"Patient account has no linked patient ID.\"}");
+                        return;
+                    }
+                }
                 String pName = fields.getOrDefault("patientName", fields.getOrDefault("patient", ""));
                 if ((pName.isEmpty() || "Patient".equalsIgnoreCase(pName)) && !pId.isEmpty()) {
                     try {
@@ -1649,6 +1862,11 @@ public class Server {
                 String consultationType = fields.getOrDefault("consultationType", "Online Consultation");
                 String reqStatus = fields.getOrDefault("status", "Confirmed");
                 String reqPaymentStatus = fields.getOrDefault("paymentStatus", "Paid");
+                if (isPatient(apptSession)) {
+                    // Patients cannot approve their own booking or mark it paid.
+                    reqStatus = "Pending Approval";
+                    reqPaymentStatus = "Unpaid";
+                }
 
                 String targetDoctorRef = !docId.isEmpty() ? docId : dName;
                 if (appointmentDAO.isSlotBooked(targetDoctorRef, date, time, apptId)) {
@@ -1744,6 +1962,11 @@ public class Server {
 
             if (apptId.isEmpty()) {
                 send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"Appointment ID is required\"}");
+                return;
+            }
+            SessionInfo cancelSession = getSession(exchange);
+            if (isPatient(cancelSession) && !appointmentBelongsToPatient(apptId, ownPatientId(cancelSession))) {
+                send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only cancel your own appointments.\"}");
                 return;
             }
 
@@ -2351,6 +2574,8 @@ public class Server {
                 String patientId = query != null && query.contains("patientId=")
                         ? query.split("patientId=")[1].split("&")[0]
                         : "";
+                SessionInfo rxGetSession = getSession(exchange);
+                if (isPatient(rxGetSession)) patientId = ownPatientId(rxGetSession);
                 List<Prescription> list = prescriptionDAO.getPrescriptionsByPatient(patientId);
 
                 StringBuilder sb = new StringBuilder("[");
@@ -2631,6 +2856,7 @@ public class Server {
     static class PharmacyOrdersHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
+            SessionInfo pharmacySession = getSession(exchange);
             if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
                 String query = exchange.getRequestURI().getQuery();
                 String patientId = query != null && query.contains("patientId=")
@@ -2639,6 +2865,10 @@ public class Server {
                 String doctorId = query != null && query.contains("doctorId=")
                         ? query.split("doctorId=")[1].split("&")[0]
                         : "";
+                if (isPatient(pharmacySession)) {
+                    patientId = ownPatientId(pharmacySession);
+                    doctorId = "";
+                }
 
                 List<PharmacyOrder> list;
                 if (!patientId.isEmpty()) {
@@ -2689,6 +2919,13 @@ public class Server {
                 Map<String, String> data = parseJsonFlat(body);
 
                 String patientId = data.getOrDefault("patientId", "").trim();
+                if (isPatient(pharmacySession)) {
+                    patientId = ownPatientId(pharmacySession);
+                    if (patientId.isEmpty()) {
+                        send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"Patient account has no linked patient ID.\"}");
+                        return;
+                    }
+                }
                 if (patientId.isEmpty()) patientId = "PT100842";
 
                 String orderId = "ORD-" + (100000 + (int) (Math.random() * 900000));
@@ -2697,6 +2934,11 @@ public class Server {
                 String paymentStatus = data.getOrDefault("paymentStatus", "Paid").trim();
                 String paymentMethod = data.getOrDefault("paymentMethod", "UPI").trim();
                 String orderStatus = data.getOrDefault("orderStatus", "Pending").trim();
+                if (isPatient(pharmacySession)) {
+                    // Patients cannot mark their own order as paid or completed.
+                    paymentStatus = "Unpaid";
+                    orderStatus = "Pending";
+                }
                 // A zero-value order must never be saved as Paid
                 if (totalAmount <= 0) {
                     paymentStatus = "Unpaid";
@@ -2822,6 +3064,14 @@ public class Server {
                     }
                 }
             }
+            SessionInfo itemSession = getSession(exchange);
+            if (isPatient(itemSession)) {
+                PharmacyOrder ownerOrder = pharmacyOrderDAO.getOrderById(orderId);
+                if (ownerOrder == null || ownerOrder.getPatientId() == null || !ownerOrder.getPatientId().trim().equalsIgnoreCase(ownPatientId(itemSession))) {
+                    send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only view your own medicine orders.\"}");
+                    return;
+                }
+            }
             List<PharmacyOrderItem> items = pharmacyOrderDAO.getOrderItems(orderId);
 
 
@@ -2915,6 +3165,11 @@ public class Server {
             PharmacyOrder payOrder = pharmacyOrderDAO.getOrderById(orderId);
             if (payOrder == null) {
                 send(exchange, 404, "application/json", "{\"success\":false,\"message\":\"Order not found.\"}");
+                return;
+            }
+            SessionInfo paySession = getSession(exchange);
+            if (isPatient(paySession) && (payOrder.getPatientId() == null || !payOrder.getPatientId().trim().equalsIgnoreCase(ownPatientId(paySession)))) {
+                send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only pay for your own medicine orders.\"}");
                 return;
             }
             if (payOrder.getTotalAmount() <= 0) {
@@ -3011,6 +3266,13 @@ public class Server {
             String orderId = query != null && query.contains("orderId=") ? query.split("orderId=")[1].split("&")[0]
                     : "";
             PharmacyOrder order = pharmacyOrderDAO.getOrderById(orderId);
+            SessionInfo invoiceSession = getSession(exchange);
+            if (isPatient(invoiceSession)) {
+                if (order == null || order.getPatientId() == null || !order.getPatientId().trim().equalsIgnoreCase(ownPatientId(invoiceSession))) {
+                    send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only view your own medicine invoices.\"}");
+                    return;
+                }
+            }
             List<PharmacyOrderItem> items = pharmacyOrderDAO.getOrderItems(orderId);
 
             String patientName = "";
@@ -3506,8 +3768,17 @@ public class Server {
                 String bookId = fields.getOrDefault("bookingId", "LAB-1001");
                 String pId = fields.getOrDefault("patientId", "PT100842");
                 SessionInfo paymentCreateSession = getSession(exchange);
-                if (paymentCreateSession != null && "patient".equals(normalizeRoleName(paymentCreateSession.role))) {
-                    pId = paymentCreateSession.userId == null ? "" : paymentCreateSession.userId.trim();
+                if (isPatient(paymentCreateSession)) {
+                    LabBooking paymentBooking = labBookingDAO.getBookingById(bookId);
+                    if (paymentBooking == null) {
+                        send(exchange, 404, "application/json", "{\"success\":false,\"message\":\"Lab booking not found.\"}");
+                        return;
+                    }
+                    if (paymentBooking.getPatientId() == null || !paymentBooking.getPatientId().trim().equalsIgnoreCase(ownPatientId(paymentCreateSession))) {
+                        send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only pay for your own lab bookings.\"}");
+                        return;
+                    }
+                    pId = ownPatientId(paymentCreateSession);
                 }
                 double amount = Double.parseDouble(fields.getOrDefault("amount", "1500"));
                 String method = fields.getOrDefault("paymentMethod", "UPI");
@@ -3562,6 +3833,19 @@ public class Server {
             try {
                 amount = Double.parseDouble(fields.getOrDefault("amount", "0"));
             } catch (Exception ignored) {}
+            SessionInfo labPaySession = getSession(exchange);
+            if (isPatient(labPaySession)) {
+                LabBooking payBooking = labBookingDAO.getBookingById(bookingId);
+                if (payBooking == null) {
+                    send(exchange, 404, "application/json", "{\"success\":false,\"message\":\"Lab booking not found.\"}");
+                    return;
+                }
+                if (payBooking.getPatientId() == null || !payBooking.getPatientId().trim().equalsIgnoreCase(ownPatientId(labPaySession))) {
+                    send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only pay for your own lab bookings.\"}");
+                    return;
+                }
+                patientId = ownPatientId(labPaySession);
+            }
 
             if ("Pay at Counter".equalsIgnoreCase(paymentMethod)) {
                 labBookingDAO.updatePaymentStatusAndMethod(bookingId, "Unpaid", "Pay at Counter");
@@ -3934,20 +4218,35 @@ public class Server {
     static class OtpHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
-            int otpVal = 100000 + new Random().nextInt(900000);
+            String email = "";
+            try {
+                String raw = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                Map<String, String> fields = parseJsonFlat(raw);
+                email = fields.getOrDefault("email", "").trim().toLowerCase(Locale.ROOT);
+            } catch (Exception ignored) {}
+            RateLimiter.Decision otpLimit = RateLimiter.check("otp", "email:" + email + "|ip:" + clientIp(exchange));
+            if (!otpLimit.allowed) {
+                sendRateLimit(exchange, otpLimit, "otp");
+                return;
+            }
+            // Never return an OTP value in the HTTP response.
+            String otp = generateSixDigitOtp();
+            System.out.println("[OTP REQUEST] A verification code was generated. Deliver it through a verified channel. Code: " + otp);
             send(exchange, 200, "application/json",
-                    String.format("{\"success\":true,\"otp\":\"%d\",\"message\":\"OTP sent\"}", otpVal));
+                    "{\"success\":true,\"message\":\"If the contact is valid, a verification code has been sent.\"}");
         }
     }
 
     // One-time password recovery codes (valid for 10 minutes, single use)
     private static final class ResetOtpEntry {
-        final String otp;
+        final String otpHash;
         final long expiresAt;
-        ResetOtpEntry(String otp, long expiresAt) { this.otp = otp; this.expiresAt = expiresAt; }
+        int failedAttempts;
+        ResetOtpEntry(String otpHash, long expiresAt) { this.otpHash = otpHash; this.expiresAt = expiresAt; }
     }
     private static final Map<String, ResetOtpEntry> PASSWORD_RESET_OTPS = new ConcurrentHashMap<>();
     private static final long RESET_OTP_TTL_MS = 10L * 60L * 1000L;
+    private static final int MAX_RESET_OTP_ATTEMPTS = 5;
 
     static class ForgotPasswordHandler implements HttpHandler {
         @Override
@@ -3963,10 +4262,17 @@ public class Server {
                 send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"Please enter a valid registered email address.\"}");
                 return;
             }
-            String otp = String.valueOf(100000 + new Random().nextInt(900000));
-            PASSWORD_RESET_OTPS.put(email, new ResetOtpEntry(otp, System.currentTimeMillis() + RESET_OTP_TTL_MS));
+            RateLimiter.Decision otpLimit = RateLimiter.check("otp", "email:" + email + "|ip:" + clientIp(exchange));
+            if (!otpLimit.allowed) {
+                sendRateLimit(exchange, otpLimit, "otp");
+                return;
+            }
+            String otp = generateSixDigitOtp();
+            PASSWORD_RESET_OTPS.put(email, new ResetOtpEntry(PasswordUtil.hash(otp), System.currentTimeMillis() + RESET_OTP_TTL_MS));
+            // This project has no configured email/SMS provider. Log the code on the server only; never return it in the API.
+            System.out.println("[PASSWORD RESET] Recovery code for " + email + ": " + otp + " (valid 10 minutes). Deliver through a verified channel.");
             send(exchange, 200, "application/json",
-                    String.format("{\"success\":true,\"otp\":\"%s\",\"message\":\"Recovery OTP generated. It is valid for 10 minutes.\"}", otp));
+                    "{\"success\":true,\"message\":\"If this email is registered, a recovery code has been sent. Check your email or contact hospital support.\"}");
         }
     }
 
@@ -3988,6 +4294,11 @@ public class Server {
                 send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"Email and OTP code are required.\"}");
                 return;
             }
+            RateLimiter.Decision resetLimit = RateLimiter.check("otp", "email:" + email + "|ip:" + clientIp(exchange));
+            if (!resetLimit.allowed) {
+                sendRateLimit(exchange, resetLimit, "otp");
+                return;
+            }
             if (password.length() < 6) {
                 send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"Password must be at least 6 characters long.\"}");
                 return;
@@ -3997,7 +4308,14 @@ public class Server {
                 return;
             }
             ResetOtpEntry entry = PASSWORD_RESET_OTPS.get(email);
-            if (entry == null || entry.expiresAt < System.currentTimeMillis() || !entry.otp.equals(otp)) {
+            if (entry == null || entry.expiresAt < System.currentTimeMillis()) {
+                PASSWORD_RESET_OTPS.remove(email);
+                send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"Invalid or expired OTP code. Please request a new code.\"}");
+                return;
+            }
+            if (!PasswordUtil.verify(otp, entry.otpHash)) {
+                entry.failedAttempts++;
+                if (entry.failedAttempts >= MAX_RESET_OTP_ATTEMPTS) PASSWORD_RESET_OTPS.remove(email);
                 send(exchange, 200, "application/json", "{\"success\":false,\"message\":\"Invalid or expired OTP code. Please request a new code.\"}");
                 return;
             }
@@ -4022,6 +4340,7 @@ public class Server {
                 return;
             }
             PASSWORD_RESET_OTPS.remove(email);
+            invalidateSessionsForEmail(email);
             send(exchange, 200, "application/json", "{\"success\":true,\"message\":\"Password reset successfully. You can now log in with your new password.\"}");
         }
     }
@@ -4096,25 +4415,6 @@ public class Server {
         if (s == null)
             return "";
         return s.replace("\\", "\\\\").replace("\"", "\\\"");
-    }
-
-    private static class DemoUser {
-        final String password, role, name, age, gender, weight, height, phone, patientId;
-        final boolean isNewUser;
-
-        DemoUser(String password, String role, String name, String age, String gender, String weight, String height,
-                String phone, String patientId, boolean isNewUser) {
-            this.password = password;
-            this.role = role;
-            this.name = name;
-            this.age = age;
-            this.gender = gender;
-            this.weight = weight;
-            this.height = height;
-            this.phone = phone;
-            this.patientId = patientId;
-            this.isNewUser = isNewUser;
-        }
     }
 
     // =========================================================
@@ -4792,10 +5092,8 @@ public class Server {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
             if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
-                String query = exchange.getRequestURI().getQuery();
-                String patientId = (query != null && query.contains("patientId="))
-                        ? query.split("patientId=")[1].split("&")[0]
-                        : "";
+                SessionInfo notifSession = getSession(exchange);
+                String patientId = ownPatientId(notifSession);
 
                 if (patientId == null || patientId.trim().isEmpty()) {
                     send(exchange, 200, "application/json", "[]");
@@ -4838,6 +5136,14 @@ public class Server {
                 String doctorId = query != null && query.contains("doctorId=")
                         ? query.split("doctorId=")[1].split("&")[0]
                         : "";
+                SessionInfo consultSession = getSession(exchange);
+                if (isPatient(consultSession)) {
+                    patientId = ownPatientId(consultSession);
+                    doctorId = "";
+                } else if (consultSession != null && "doctor".equals(normalizeRoleName(consultSession.role))) {
+                    doctorId = ownPatientId(consultSession);
+                    patientId = "";
+                }
 
                 List<OnlineConsultation> list = new ArrayList<>();
                 if (!patientId.isEmpty()) {
@@ -4867,8 +5173,14 @@ public class Server {
             } else if ("POST".equalsIgnoreCase(exchange.getRequestMethod())) {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 Map<String, String> fields = parseJsonFlat(body);
-                String meetingId = fields.getOrDefault("meetingId", "MTG-" + (100000 + new Random().nextInt(900000)));
+                String meetingId = fields.getOrDefault("meetingId", "");
                 String status = fields.getOrDefault("meetingStatus", "Ongoing");
+                OnlineConsultation consult = onlineConsultationDAO.getConsultationByMeetingId(meetingId);
+                SessionInfo consultPostSession = getSession(exchange);
+                if (consult == null || !consultationAssignedToSession(consult, consultPostSession)) {
+                    send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You are not assigned to this consultation.\"}");
+                    return;
+                }
 
                 boolean ok = onlineConsultationDAO.updateMeetingStatus(meetingId, status);
                 send(exchange, 200, "application/json",
@@ -4909,14 +5221,16 @@ public class Server {
                 String meetingId = query != null && query.contains("meetingId=")
                         ? query.split("meetingId=")[1].split("&")[0]
                         : "";
-                String userId = query != null && query.contains("userId=")
-                        ? query.split("userId=")[1].split("&")[0]
-                        : "";
 
                 OnlineConsultation c = onlineConsultationDAO.getConsultationByMeetingId(meetingId);
+                SessionInfo meetingSession = getSession(exchange);
 
                 if (c == null) {
                     send(exchange, 200, "application/json", "{\"success\":false,\"canJoin\":false,\"joinMessage\":\"Online consultation room not found or link has expired.\"}");
+                    return;
+                }
+                if (!consultationAssignedToSession(c, meetingSession)) {
+                    send(exchange, 403, "application/json", "{\"success\":false,\"canJoin\":false,\"joinMessage\":\"Access Denied: You are not assigned to this online consultation.\"}");
                     return;
                 }
 
@@ -4949,17 +5263,6 @@ public class Server {
                     }
                 }
 
-                if (userId != null && !userId.isEmpty()) {
-                    boolean isAssigned = userId.equalsIgnoreCase(c.getDoctorId()) ||
-                                         userId.equalsIgnoreCase(c.getPatientId()) ||
-                                         userId.startsWith("EMP-") ||
-                                         userId.startsWith("ADM");
-                    if (!isAssigned) {
-                        canJoin = false;
-                        joinMessage = "Access Denied: You are not assigned to this online consultation.";
-                    }
-                }
-
                 String json = String.format(
                         "{\"success\":true,\"canJoin\":%b,\"joinMessage\":\"%s\",\"consultationId\":\"%s\",\"appointmentId\":\"%s\",\"patientId\":\"%s\",\"doctorId\":\"%s\",\"doctorName\":\"%s\",\"department\":\"%s\",\"meetingId\":\"%s\",\"meetingRoom\":\"%s\",\"meetingLink\":\"%s\",\"appointmentToken\":\"%s\",\"meetingPassword\":\"%s\",\"consultationType\":\"%s\",\"meetingStatus\":\"%s\",\"meetingDate\":\"%s\",\"meetingTime\":\"%s\",\"scheduledStart\":\"%s\",\"scheduledEnd\":\"%s\",\"actualStart\":\"%s\",\"actualEnd\":\"%s\",\"patientJoinTime\":\"%s\",\"doctorJoinTime\":\"%s\",\"startTime\":\"%s\",\"endTime\":\"%s\",\"totalMinutes\":%d}",
                         canJoin, escape(joinMessage),
@@ -4976,6 +5279,21 @@ public class Server {
                 Map<String, String> fields = parseJsonFlat(body);
                 String meetingId = fields.getOrDefault("meetingId", "");
                 String action = fields.getOrDefault("action", "end");
+                OnlineConsultation meetingActionConsult = onlineConsultationDAO.getConsultationByMeetingId(meetingId);
+                SessionInfo actionSession = getSession(exchange);
+                if (meetingActionConsult == null || !consultationAssignedToSession(meetingActionConsult, actionSession)) {
+                    send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You are not assigned to this consultation.\"}");
+                    return;
+                }
+                String actionRole = normalizeRoleName(actionSession.role);
+                if ("patient".equals(actionRole) && !"patient_join".equalsIgnoreCase(action)) {
+                    send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"Patients can only join their own consultation.\"}");
+                    return;
+                }
+                if ("doctor".equals(actionRole) && "patient_join".equalsIgnoreCase(action)) {
+                    send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"This action is only for the patient.\"}");
+                    return;
+                }
 
                 if ("start".equalsIgnoreCase(action)) {
                     boolean ok = onlineConsultationDAO.startConsultation(meetingId);
@@ -5018,11 +5336,17 @@ public class Server {
                 ConsultationNotes notes = onlineConsultationDAO.getConsultationNotes(id);
 
                 if (notes == null) {
-                    notes = new ConsultationNotes("NOTE-101", "CNS-100841", "TK-100842", "PT100842", "DOC1001",
-                            "Patient presented with fever and cough. Vital signs stable.",
-                            "Acute Upper Respiratory Infection",
-                            "Adequate hydration, steam inhalation, rest for 3 days.", "5 Days", "Yes",
-                            new Date().toString());
+                    send(exchange, 404, "application/json", "{\"success\":false,\"message\":\"Consultation notes not found.\"}");
+                    return;
+                }
+                SessionInfo noteGetSession = getSession(exchange);
+                String noteRole = normalizeRoleName(noteGetSession.role);
+                String noteUid = ownPatientId(noteGetSession);
+                boolean noteOwner = ("patient".equals(noteRole) && noteUid.equalsIgnoreCase(notes.getPatientId()))
+                        || ("doctor".equals(noteRole) && noteUid.equalsIgnoreCase(notes.getDoctorId()));
+                if (!noteOwner) {
+                    send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only read notes for your own consultation.\"}");
+                    return;
                 }
 
                 String json = String.format(
@@ -5037,13 +5361,26 @@ public class Server {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 Map<String, String> fields = parseJsonFlat(body);
 
+                SessionInfo notePostSession = getSession(exchange);
+                String noteMeetingOrConsultationId = fields.getOrDefault("consultationId", "");
+                OnlineConsultation noteConsult = noteMeetingOrConsultationId.isEmpty() ? null
+                        : onlineConsultationDAO.getConsultationByMeetingId(noteMeetingOrConsultationId);
+                if (noteConsult != null && !consultationAssignedToSession(noteConsult, notePostSession)) {
+                    send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You are not assigned to this consultation.\"}");
+                    return;
+                }
+                String notePatientId = noteConsult != null ? noteConsult.getPatientId() : fields.getOrDefault("patientId", "").trim();
+                if (notePatientId.isEmpty() || !doctorHasPatient(notePostSession, notePatientId)) {
+                    send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only add notes for your own patients.\"}");
+                    return;
+                }
                 String noteId = "NOTE-" + (10000 + new Random().nextInt(90000));
                 ConsultationNotes notes = new ConsultationNotes(
                         noteId,
-                        fields.getOrDefault("consultationId", "CNS-100841"),
-                        fields.getOrDefault("appointmentId", "TK-100842"),
-                        fields.getOrDefault("patientId", "PT100842"),
-                        fields.getOrDefault("doctorId", "DOC1001"),
+                        noteConsult != null ? noteConsult.getConsultationId() : fields.getOrDefault("consultationId", ""),
+                        noteConsult != null ? noteConsult.getAppointmentId() : fields.getOrDefault("appointmentId", ""),
+                        notePatientId,
+                        ownPatientId(notePostSession),
                         fields.getOrDefault("summary", "Online Consultation Summary"),
                         fields.getOrDefault("diagnosis", "Clinical Diagnosis"),
                         fields.getOrDefault("advice", "Rest and Take prescribed medications"),
@@ -5067,6 +5404,12 @@ public class Server {
                 String meetingId = query != null && query.contains("meetingId=")
                         ? query.split("meetingId=")[1].split("&")[0]
                         : "";
+                OnlineConsultation chatConsult = onlineConsultationDAO.getConsultationByMeetingId(meetingId);
+                SessionInfo chatGetSession = getSession(exchange);
+                if (chatConsult == null || !consultationAssignedToSession(chatConsult, chatGetSession)) {
+                    send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You are not assigned to this consultation.\"}");
+                    return;
+                }
                 List<MeetingChat> list = onlineConsultationDAO.getChatMessages(meetingId);
 
                 StringBuilder sb = new StringBuilder("[");
@@ -5087,14 +5430,21 @@ public class Server {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 Map<String, String> fields = parseJsonFlat(body);
 
+                String chatMeetingId = fields.getOrDefault("meetingId", "");
+                OnlineConsultation chatPostConsult = onlineConsultationDAO.getConsultationByMeetingId(chatMeetingId);
+                SessionInfo chatPostSession = getSession(exchange);
+                if (chatPostConsult == null || !consultationAssignedToSession(chatPostConsult, chatPostSession)) {
+                    send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You are not assigned to this consultation.\"}");
+                    return;
+                }
                 String chatId = "CHT-" + (10000 + new Random().nextInt(90000));
                 MeetingChat chat = new MeetingChat(
                         chatId,
-                        fields.getOrDefault("consultationId", "CNS-100841"),
-                        fields.getOrDefault("meetingId", "MTG-782914"),
-                        fields.getOrDefault("senderId", "DOC1001"),
-                        fields.getOrDefault("senderName", "User"),
-                        fields.getOrDefault("senderRole", "Doctor"),
+                        chatPostConsult.getConsultationId(),
+                        chatMeetingId,
+                        ownPatientId(chatPostSession),
+                        chatPostSession.name,
+                        "doctor".equals(normalizeRoleName(chatPostSession.role)) ? "Doctor" : "Patient",
                         fields.getOrDefault("message", "Hello! Welcome to the consultation."),
                         new java.text.SimpleDateFormat("HH:mm:ss").format(new Date()));
 
@@ -5112,7 +5462,12 @@ public class Server {
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             Map<String, String> fields = parseJsonFlat(body);
 
-            String pId = fields.getOrDefault("patientId", "PT100842");
+            SessionInfo referralSession = getSession(exchange);
+            String pId = fields.getOrDefault("patientId", "").trim();
+            if (pId.isEmpty() || !doctorHasPatient(referralSession, pId)) {
+                send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only refer your own patients.\"}");
+                return;
+            }
             String specialty = fields.getOrDefault("specialty", "Cardiology");
             String doctorName = fields.getOrDefault("doctorName", "Specialist Doctor");
             String apptId = "TK-REF-" + (10000 + new Random().nextInt(90000));
@@ -5135,6 +5490,17 @@ public class Server {
             String patientId = query != null && query.contains("patientId=")
                     ? query.split("patientId=")[1].split("&")[0]
                     : "";
+            SessionInfo historySession = getSession(exchange);
+            if (historySession == null) {
+                send(exchange, 401, "application/json", "{\"success\":false,\"message\":\"Please sign in to continue.\"}");
+                return;
+            }
+            if (isPatient(historySession)) {
+                patientId = ownPatientId(historySession);
+            } else if (!"doctor".equals(normalizeRoleName(historySession.role)) || !doctorHasPatient(historySession, patientId)) {
+                send(exchange, 403, "application/json", "{\"success\":false,\"message\":\"You can only view records for your own patients.\"}");
+                return;
+            }
 
             List<Appointment> appts = patientId.isEmpty() ? new ArrayList<>() : appointmentDAO.getAppointmentsByPatient(patientId);
             List<Prescription> rxs = patientId.isEmpty() ? new ArrayList<>() : prescriptionDAO.getPrescriptionsByPatient(patientId);
@@ -6668,8 +7034,8 @@ public class Server {
                 send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
                 return;
             }
-            Map<String, String> q = parseQueryParams(exchange.getRequestURI());
-            String patientId = q.getOrDefault("patientId", "PT100842");
+            SessionInfo todaySession = getSession(exchange);
+            String patientId = ownPatientId(todaySession);
             List<Appointment> list = appointmentDAO.getTodaysAppointmentsForPatient(patientId);
             send(exchange, 200, "application/json", formatAppointmentsJsonList(list));
         }
@@ -6683,8 +7049,8 @@ public class Server {
                 send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
                 return;
             }
-            Map<String, String> q = parseQueryParams(exchange.getRequestURI());
-            String patientId = q.getOrDefault("patientId", "PT100842");
+            SessionInfo completedSession = getSession(exchange);
+            String patientId = ownPatientId(completedSession);
             List<Appointment> list = appointmentDAO.getCompletedAppointmentsForPatient(patientId);
             send(exchange, 200, "application/json", formatAppointmentsJsonList(list));
         }
@@ -7131,9 +7497,14 @@ public class Server {
             String method = exchange.getRequestMethod();
             if ("GET".equalsIgnoreCase(method)) {
                 Map<String, String> q = parseQueryParams(exchange.getRequestURI());
+                SessionInfo followupSession = getSession(exchange);
+                String requestedPatientId = q.getOrDefault("patientId", "");
+                if (isPatient(followupSession)) requestedPatientId = ownPatientId(followupSession);
                 List<PostDischargeFollowup> list;
-                if (q.containsKey("patientId")) {
-                    list = followUpDAO.getFollowUpsByPatient(q.get("patientId"));
+                if (!requestedPatientId.isEmpty()) {
+                    list = followUpDAO.getFollowUpsByPatient(requestedPatientId);
+                } else if (isPatient(followupSession)) {
+                    list = new ArrayList<>();
                 } else if (q.containsKey("doctorId")) {
                     list = followUpDAO.getFollowUpsByDoctor(q.get("doctorId"));
                 } else {
@@ -7519,8 +7890,8 @@ public class Server {
                 send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
                 return;
             }
-            Map<String, String> q = parseQueryParams(exchange.getRequestURI());
-            String patientId = q.getOrDefault("patientId", "PT100842").trim();
+            SessionInfo queuePatientSession = getSession(exchange);
+            String patientId = ownPatientId(queuePatientSession);
 
             // 1. Doctor Appointment Queue
             List<Appointment> appts = appointmentDAO.getTodaysAppointmentsForPatient(patientId);
@@ -7699,7 +8070,8 @@ public class Server {
             String rawQuery = map.getOrDefault("query", map.getOrDefault("message", "")).trim();
             String lang = map.getOrDefault("language", "en").trim().toLowerCase();
             boolean isTa = "ta".equalsIgnoreCase(lang) || "tamil".equalsIgnoreCase(lang);
-            String patientId = map.getOrDefault("patientId", "PT100842").trim();
+            SessionInfo assistantSession = getSession(exchange);
+            String patientId = ownPatientId(assistantSession);
 
             if (rawQuery.isEmpty()) {
                 String errMsg = isTa ? "தயவுசெய்து ஒரு கேள்வியை உள்ளிடவும்." : "Please enter a question or query.";

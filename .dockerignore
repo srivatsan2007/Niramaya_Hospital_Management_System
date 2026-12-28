@@ -1,0 +1,23 @@
+# Version control and local secrets
+.git
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local databases, generated reports and backups
+niramaya_hospitals.db
+niramaya_hospitals.db-*
+Reports
+public/Reports
+Backups
+
+# Build output and scratch files
+out
+target
+bin
+*.class
+scratch
+sources_win.txt
+sources_linux.txt

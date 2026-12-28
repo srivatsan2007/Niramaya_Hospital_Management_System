@@ -715,7 +715,8 @@ public class DatabaseManagerDAO {
         Map<String, Object> result = new HashMap<>();
         String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
         String backupFileName = "Niramaya_DB_Backup_" + timestamp + ".sql";
-        File dir = new File("Reports/Backups");
+        // Keep backups outside the web/report folders so they are never served as static files.
+        File dir = new File("Backups");
         if (!dir.exists()) dir.mkdirs();
 
         File backupFile = new File(dir, backupFileName);

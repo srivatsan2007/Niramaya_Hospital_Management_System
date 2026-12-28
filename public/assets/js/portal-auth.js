@@ -164,11 +164,11 @@
           }
           resetEmail = email;
           var otpBanner = q('lblSimulatedForgotOtp');
-          if (otpBanner) otpBanner.textContent = data.otp || '------';
+          if (otpBanner) otpBanner.textContent = 'Sent privately';
           var msg = q('forgotOtpMessage');
-          if (msg) msg.textContent = 'Recovery code sent for ' + email + '.';
+          if (msg) msg.textContent = 'If this email is registered, a recovery code has been sent for ' + email + '. Check your email or contact hospital support.';
           showStep(2);
-          showToast('Recovery code sent. Check the code shown in the form.');
+          showToast('If the email is registered, a recovery code was sent privately.');
         } catch (err) {
           setError('Server communication error. Please try again.');
         } finally {
