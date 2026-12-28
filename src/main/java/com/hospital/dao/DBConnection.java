@@ -246,6 +246,14 @@ public class DBConnection {
             e.printStackTrace();
         }
 
+        // Migrate the old demo admin account to the real admin account on existing databases.
+        try (Connection migConn = getConnection(); Statement migStmt = migConn.createStatement()) {
+            migStmt.execute("DELETE FROM users WHERE email='admin@niramaya.health' AND role='admin' AND EXISTS (SELECT 1 FROM users WHERE email='srivatsanrterm28j@gmail.com')");
+            migStmt.execute("UPDATE users SET email='srivatsanrterm28j@gmail.com', password='admin@123', name='Hospital Admin', role='admin' WHERE email='admin@niramaya.health' AND role='admin'");
+            migStmt.execute("UPDATE staff SET email='srivatsanrterm28j@gmail.com' WHERE email='admin@niramaya.health'");
+            migStmt.execute("UPDATE activity_logs SET user_id='srivatsanrterm28j@gmail.com' WHERE user_id='admin@niramaya.health'");
+        } catch (Exception ignored) {}
+
         // Pre-warm pool in background daemon thread
         new Thread(() -> {
             try {
