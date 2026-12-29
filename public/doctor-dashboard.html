@@ -1706,7 +1706,10 @@
             docProfile.doctorId = realDoc.doctorId;
             docProfile.name = realDoc.name;
             docProfile.dept = realDoc.department || docProfile.dept;
-            docProfile.fee = realDoc.fee || docProfile.fee;
+            const liveFee = realDoc.consultationFee != null ? realDoc.consultationFee : (realDoc.consultationFees != null ? realDoc.consultationFees : realDoc.fee);
+            if (liveFee != null && liveFee !== '') docProfile.fee = liveFee;
+            if (realDoc.workingHours) docProfile.workingHours = realDoc.workingHours;
+            if (realDoc.workingDays) { docProfile.workingDays = realDoc.workingDays; docProfile.days = realDoc.workingDays; }
             docProfile.phone = realDoc.phone || docProfile.phone;
             docProfile.status = realDoc.status || docProfile.status;
             localStorage.setItem(docProfileKey, JSON.stringify(docProfile));
@@ -1718,7 +1721,11 @@
             const pfMed = document.getElementById('profMedRegInput');
             if (pfMed && realDoc.regNumber) pfMed.value = realDoc.regNumber;
             const pfFee = document.getElementById('profFeeInput');
-            if (pfFee && realDoc.fee) pfFee.value = realDoc.fee;
+            if (pfFee && liveFee != null && liveFee !== '') pfFee.value = liveFee;
+            const pfHours = document.getElementById('profHoursInput');
+            if (pfHours && realDoc.workingHours) pfHours.value = realDoc.workingHours;
+            const pfDays = document.getElementById('profDaysInput');
+            if (pfDays && realDoc.workingDays) pfDays.value = realDoc.workingDays;
             const pfPhone = document.getElementById('profPhoneInput');
             if (pfPhone && realDoc.phone) pfPhone.value = realDoc.phone;
             const dEmpDisp = document.getElementById('docEmployeeCodeDisplay');
@@ -1804,8 +1811,8 @@
         phone: docProfile.phone,
         days: docProfile.days || 'Mon - Sun',
         workingDays: docProfile.days || 'Mon - Sun',
-        timing: `${docProfile.morning || '09:00 AM - 01:00 PM'}, ${docProfile.evening || '04:00 PM - 08:00 PM'} (${docProfile.days || 'Mon - Sun'})`,
-        workingHours: `${docProfile.morning || '09:00 AM - 01:00 PM'}, ${docProfile.evening || '04:00 PM - 08:00 PM'}`,
+        timing: `${docProfile.workingHours || ((docProfile.morning || '09:00 AM - 01:00 PM') + ', ' + (docProfile.evening || '04:00 PM - 08:00 PM'))} (${docProfile.workingDays || docProfile.days || 'Mon - Sun'})`,
+        workingHours: docProfile.workingHours || `${docProfile.morning || '09:00 AM - 01:00 PM'}, ${docProfile.evening || '04:00 PM - 08:00 PM'}`,
         status: isOnline ? 'Online & Accepting Appointments' : 'Offline / Not Accepting Appointments',
         availableStatus: isOnline ? 'Online & Accepting Appointments' : 'Offline / Not Accepting Appointments',
         isAvailable: isOnline,
@@ -3014,7 +3021,11 @@
       const newName = (document.getElementById('profNameInput')?.value || docProfile.name || '').trim();
       const newGender = document.getElementById('profGenderInput')?.value || docProfile.gender || '';
       const newPhone = (document.getElementById('profPhoneInput')?.value || docProfile.phone || '').trim();
+      const newFee = (document.getElementById('profFeeInput')?.value || '').trim();
+      const newHours = (document.getElementById('profHoursInput')?.value || '').trim();
+      const newDays = (document.getElementById('profDaysInput')?.value || '').trim();
       if (!newName) { showToast('⚠️ Please enter your full name.'); return; }
+      if (!newFee || isNaN(Number(newFee)) || Number(newFee) < 0) { showToast('⚠️ Please enter a valid consultation fee.'); return; }
       try {
         const res = await fetch('/api/account/settings', {
           method: 'POST',
@@ -3023,14 +3034,33 @@
         });
         const data = await res.json();
         if (!data || !data.success) { showToast('⚠️ ' + ((data && data.message) || 'Could not save profile')); return; }
-        docProfile.fee = document.getElementById('profFeeInput')?.value || docProfile.fee;
+        const docRef = docProfile.doctorId || sessionStorage.getItem('niramaya_employee_code') || currentUserEmail;
+        const updatePayload = {
+          doctorId: docRef,
+          email: currentUserEmail,
+          consultationFees: newFee,
+          consultationFee: newFee
+        };
+        if (newHours) updatePayload.workingHours = newHours;
+        if (newDays) updatePayload.workingDays = newDays;
+        const updRes = await fetch('/api/doctor/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Niramaya-Portal': 'doctor' },
+          body: JSON.stringify(updatePayload)
+        });
+        const updData = await updRes.json();
+        if (!updData || !updData.success) { showToast('⚠️ ' + ((updData && updData.message) || 'Could not save fee and timing')); return; }
+        docProfile.fee = newFee;
+        docProfile.workingHours = newHours || docProfile.workingHours;
+        docProfile.workingDays = newDays || docProfile.workingDays;
+        docProfile.days = newDays || docProfile.days;
         applyDoctorAccountUI(data);
       } catch (e) {
         showToast('⚠️ Could not save profile. Please try again.');
         return;
       }
       syncRegistry();
-      showToast('✅ Profile saved to database & Synced to Patient Portal!');
+      showToast('✅ Profile, fee and timing saved to database & Synced to all portals!');
     }
 
     async function saveDoctorSettings() {
@@ -3422,10 +3452,14 @@
 
     function openDocRegisterBirthModal() {
       const today = new Date().toISOString().split('T')[0];
-      document.getElementById('docBirthDate').value = today;
-      document.getElementById('docBirthDoctor').value = docProfile.name || sessionStorage.getItem('niramaya_name') || '';
-      document.getElementById('modalDocRegisterBirth').classList.add('active');
+      const dateEl = document.getElementById('docBirthDate');
+      const doctorEl = document.getElementById('docBirthDoctor');
+      if (dateEl) dateEl.value = today;
+      if (doctorEl) doctorEl.value = docProfile.name || sessionStorage.getItem('niramaya_name') || 'Dr. Medical Officer';
+      const modal = document.getElementById('modalDocRegisterBirth');
+      if (modal) modal.classList.add('active');
     }
+    window.openDocRegisterBirthModal = openDocRegisterBirthModal;
 
     async function submitDocRegisterBirth(e) {
       e.preventDefault();
@@ -3449,20 +3483,23 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
-        const data = await res.json();
-        if (data.success) {
-          showToast('✅ ' + data.message);
+        let data = null;
+        try { data = await res.json(); } catch (jsonErr) { data = null; }
+        if (res.ok && data && data.success) {
+          showToast('✅ ' + (data.message || 'Birth certificate issued successfully'));
           closeModal('modalDocRegisterBirth');
           document.getElementById('formDocRegisterBirth').reset();
           await loadDoctorBirths();
           viewBirthCertificate(data.certificateNo);
         } else {
-          showToast('❌ Error: ' + data.message);
+          showToast('❌ Error: ' + ((data && data.message) || ('Server returned HTTP ' + res.status)));
         }
       } catch(err) {
         showToast('❌ Registration failed: ' + err.message);
       }
     }
+
+    window.submitDocRegisterBirth = submitDocRegisterBirth;
 
     function viewBirthCertificate(certNo) {
       const list = (window.doctorBirthsData && window.doctorBirthsData.length > 0) ? window.doctorBirthsData : [];
@@ -3941,5 +3978,6 @@
 <script src="assets/js/mobile-responsive.js"></script>
 <script src="assets/js/live-clock-logger.js"></script>
   <script src="/assets/js/hospital-settings.js"></script>
+  <script src="/assets/js/leave-request.js"></script>
 </body>
 </html>

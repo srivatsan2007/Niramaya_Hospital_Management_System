@@ -1043,6 +1043,17 @@
         </div>
       </li>
 
+      <!-- 📝 Staff Leave Requests -->
+      <li class="nav-item">
+        <div class="nav-header" onclick="switchNavView('viewLeaveRequests', this); loadAdminLeaveRequests();">
+          <div class="nav-title-group">
+            <span>📝</span>
+            <span>Staff Leave Requests</span>
+          </div>
+          <span class="badge-count" id="cntLeaveRequests" style="background:#D97706; color:#fff; font-size:0.75rem; padding:2px 8px; border-radius:10px;">0</span>
+        </div>
+      </li>
+
       <!-- 🗄️ Database Management Center -->
       <li class="nav-item">
         <div class="nav-header" onclick="switchNavView('viewDatabaseManager', this)">
@@ -2158,6 +2169,41 @@
               </thead>
               <tbody id="tbodyAdminDoctorQueues">
                 <tr><td colspan="5" style="text-align:center; padding:20px;">Loading doctor queues...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 10.11 STAFF LEAVE REQUESTS ================= -->
+      <section id="viewLeaveRequests" class="view-section">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Staff Leave Requests</h1>
+            <p class="page-subtitle">Review and approve leave requests from doctors, nurses, lab technicians, pharmacists and reception staff.</p>
+          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="loadAdminLeaveRequests()">🔄 Refresh</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="table-container" style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Leave ID</th>
+                  <th>Staff</th>
+                  <th>Role</th>
+                  <th>Leave Type</th>
+                  <th>From</th>
+                  <th>To</th>
+                  <th>Reason</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyLeaveRequests">
+                <tr><td colspan="9" style="text-align:center; padding:24px;">Loading leave requests...</td></tr>
               </tbody>
             </table>
           </div>
@@ -5178,6 +5224,69 @@
     </div>
   </div>
 
+  <script>
+    function escapeLeaveHtml(v) {
+      return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+    }
+    async function loadAdminLeaveRequests() {
+      const tbody = document.getElementById('tbodyLeaveRequests');
+      if (!tbody) return;
+      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:24px;">Loading leave requests...</td></tr>';
+      try {
+        const res = await fetch('/api/admin/leave-requests');
+        const list = await res.json();
+        const rows = Array.isArray(list) ? list : [];
+        const pending = rows.filter(r => (r.status || 'Pending') === 'Pending').length;
+        const badge = document.getElementById('cntLeaveRequests');
+        if (badge) badge.textContent = pending;
+        if (rows.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:24px; color:var(--text-muted);">No leave requests submitted yet.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = rows.map(r => {
+          const st = r.status || 'Pending';
+          const bg = st === 'Approved' ? '#D1FAE5' : (st === 'Rejected' ? '#FEE2E2' : '#FEF3C7');
+          const color = st === 'Approved' ? '#065F46' : (st === 'Rejected' ? '#991B1B' : '#92400E');
+          const actions = st === 'Pending'
+            ? `<button class="btn btn-primary btn-sm" onclick="reviewLeaveRequest('${escapeLeaveHtml(r.leaveId)}','Approved')">✅ Approve</button> <button class="btn btn-secondary btn-sm" onclick="reviewLeaveRequest('${escapeLeaveHtml(r.leaveId)}','Rejected')" style="color:#B91C1C;">✖ Reject</button>`
+            : `<span style="font-size:0.78rem; color:var(--text-muted);">Reviewed by ${escapeLeaveHtml(r.reviewedBy || 'Admin')}</span>`;
+          return `<tr>
+            <td><strong style="font-family:'JetBrains Mono'; color:var(--primary);">${escapeLeaveHtml(r.leaveId)}</strong></td>
+            <td><div style="font-weight:700;">${escapeLeaveHtml(r.staffName || '-')}</div><small style="color:var(--text-muted);">${escapeLeaveHtml(r.email || '')}</small></td>
+            <td>${escapeLeaveHtml(r.role || '-')}</td>
+            <td>${escapeLeaveHtml(r.leaveType || '-')}</td>
+            <td>${escapeLeaveHtml(r.fromDate || '-')}</td>
+            <td>${escapeLeaveHtml(r.toDate || '-')}</td>
+            <td style="max-width:240px; white-space:normal;">${escapeLeaveHtml(r.reason || '-')}${r.adminNotes ? `<div style="font-size:0.75rem; color:var(--text-muted); margin-top:4px;">Note: ${escapeLeaveHtml(r.adminNotes)}</div>` : ''}</td>
+            <td><span style="background:${bg}; color:${color}; font-weight:700; padding:3px 9px; border-radius:10px; font-size:0.75rem;">${escapeLeaveHtml(st)}</span></td>
+            <td style="white-space:nowrap;">${actions}</td>
+          </tr>`;
+        }).join('');
+      } catch (e) {
+        tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:24px; color:#DC2626;">Could not load leave requests.</td></tr>';
+      }
+    }
+    async function reviewLeaveRequest(leaveId, status) {
+      const note = prompt((status === 'Approved' ? 'Approve' : 'Reject') + ' leave request. Optional note for the staff:');
+      if (note === null) return;
+      try {
+        const res = await fetch('/api/admin/leave-requests', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ leaveId: leaveId, status: status, adminNotes: note || '' })
+        });
+        const data = await res.json();
+        if (data && data.success) {
+          loadAdminLeaveRequests();
+        } else {
+          alert((data && data.message) || 'Could not update leave request.');
+        }
+      } catch (e) {
+        alert('Network error. Please try again.');
+      }
+    }
+    document.addEventListener('DOMContentLoaded', () => { loadAdminLeaveRequests(); });
+  </script>
   <script src="/assets/js/hospital-settings.js"></script>
 </body>
 </html>

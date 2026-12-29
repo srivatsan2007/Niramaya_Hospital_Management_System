@@ -1012,7 +1012,14 @@
 
     function openGenerateModal() {
       if (!currentBooking) {
-        alert('⚠️ No lab order is selected.');
+        const list = Array.isArray(allBookings) ? allBookings : [];
+        currentBooking = list.find(b => {
+          const st = String(b.status || '').toLowerCase();
+          return st !== 'completed' && st !== 'report ready' && st !== 'cancelled';
+        }) || list[0] || null;
+      }
+      if (!currentBooking) {
+        alert('No lab order is available. Please wait for a new lab order.');
         return;
       }
 
@@ -2434,6 +2441,7 @@
 <script src="assets/js/mobile-responsive.js"></script>
 <script src="assets/js/live-clock-logger.js"></script>
   <script src="/assets/js/hospital-settings.js"></script>
+<script src="/assets/js/leave-request.js"></script>
 </body>
 </html>
 

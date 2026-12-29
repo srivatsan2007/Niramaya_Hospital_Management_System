@@ -1078,6 +1078,15 @@
 
               <div class="form-row">
                 <div class="form-group">
+                  <label>Assign Nurse (optional)</label>
+                  <select id="walkinNurse" class="form-control">
+                    <option value="">Auto-assign an available nurse</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
                   <label>Available Time Slot *</label>
                   <select id="walkinTimeSlot" class="form-control" required>
                     <option value="">-- Select Time Slot --</option>
@@ -1460,6 +1469,7 @@
     // Global State
     let allAppointments = [];
     let allDoctors = [];
+    let allNurses = [];
     let doctorAvailability = [];
     let pendingCounterPayments = [];
     let ipdBeds = [];
@@ -1579,6 +1589,7 @@
       await Promise.all([
         loadAppointments(),
         loadDoctors(),
+        loadNurses(),
         loadDoctorAvailability(),
         loadCounterPayments(),
         loadIpdData(),
@@ -1743,6 +1754,27 @@
     // =============================================================
     // 2. DOCTOR AVAILABILITY & SCHEDULING MODULE
     // =============================================================
+    async function loadNurses() {
+      try {
+        const res = await fetch('/api/nurses');
+        const rawNurses = await res.json();
+        allNurses = (Array.isArray(rawNurses) ? rawNurses : []).filter(n => {
+          const st = (n.status || 'Active').toLowerCase();
+          return st === 'active';
+        });
+        const sel = document.getElementById('walkinNurse');
+        if (sel) {
+          const current = sel.value;
+          sel.innerHTML = '<option value="">Auto-assign an available nurse</option>' + allNurses.map(n =>
+            `<option value="${escapeHTML(n.nurseId)}">${escapeHTML(n.name || n.fullName || n.nurseId)}${n.department ? ' - ' + escapeHTML(n.department) : ''}</option>`
+          ).join('');
+          if (current) sel.value = current;
+        }
+      } catch (err) {
+        console.error('Failed to load nurses:', err);
+      }
+    }
+
     async function loadDoctors() {
       try {
         const res = await fetch('/api/doctors?availableOnly=true');
@@ -2029,6 +2061,10 @@
         }
 
         const apptId = 'TK-' + Math.floor(100000 + Math.random() * 900000);
+        const nurseSel = document.getElementById('walkinNurse');
+        const nurseId = nurseSel ? nurseSel.value : '';
+        const nurseObj = allNurses.find(n => n.nurseId === nurseId);
+        const nurseName = nurseObj ? (nurseObj.name || nurseObj.fullName || '') : '';
 
         // Find doctor details
         const docObj = allDoctors.find(d => (d.doctorName || d.name || '').toLowerCase() === docName.toLowerCase());
@@ -2051,7 +2087,9 @@
             status: payStatus === 'Paid' ? 'Confirmed' : 'Pending Approval',
             paymentStatus: payStatus,
             appointmentType: 'Walk-in',
-            source: 'Reception Desk'
+            source: 'Reception Desk',
+            nurseId: nurseId,
+            nurseName: nurseName
           })
         });
 
@@ -2387,7 +2425,7 @@
       const docSel = document.getElementById('radmDoctor');
       const docs = Array.isArray(allDoctors) ? allDoctors : [];
       docSel.innerHTML = '<option value="">-- Select Doctor --</option>' + docs.map(d => `<option value="${escapeHTML(d.name || '')}">${escapeHTML(d.name || '')}${d.department ? ' - ' + escapeHTML(d.department) : ''}</option>`).join('');
-      document.getElementById('modalReceptionAdmit').classList.add('active');
+      openModal('modalReceptionAdmit');
     }
 
     async function submitReceptionAdmit(e) {
@@ -2684,6 +2722,7 @@
   </script>
   <script src="assets/js/mobile-responsive.js"></script>
   <script src="/assets/js/hospital-settings.js"></script>
+<script src="/assets/js/leave-request.js"></script>
 </body>
 
 </html>

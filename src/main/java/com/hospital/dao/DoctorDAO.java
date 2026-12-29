@@ -188,17 +188,6 @@ public class DoctorDAO {
         } catch (SQLException e) {
             System.err.println("Error fetching all doctors: " + e.getMessage());
         }
-        if (list.isEmpty()) {
-            seedDefaultDoctors();
-            // Re-fetch after seeding
-            try (Connection conn = DBConnection.getConnection();
-                 PreparedStatement ps = conn.prepareStatement(sql);
-                 ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    list.add(mapResultSetToDoctor(rs));
-                }
-            } catch (SQLException ignored) {}
-        }
         return list;
     }
 

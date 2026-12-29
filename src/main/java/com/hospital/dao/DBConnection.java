@@ -1704,6 +1704,22 @@ public class DBConnection {
                     "created_at VARCHAR(50)" +
                     ");");
 
+            stmt.execute("CREATE TABLE IF NOT EXISTS leave_requests (" +
+                    "leave_id VARCHAR(50) PRIMARY KEY, " +
+                    "email VARCHAR(150), " +
+                    "role VARCHAR(50), " +
+                    "staff_name VARCHAR(150), " +
+                    "leave_type VARCHAR(100), " +
+                    "from_date VARCHAR(50), " +
+                    "to_date VARCHAR(50), " +
+                    "reason TEXT, " +
+                    "status VARCHAR(30) DEFAULT 'Pending', " +
+                    "admin_notes TEXT, " +
+                    "reviewed_by VARCHAR(150), " +
+                    "created_at VARCHAR(50), " +
+                    "updated_at VARCHAR(50)" +
+                    ");");
+
             // --- OPTION B: IPD Bed & Admission Management Tables ---
             stmt.execute("CREATE TABLE IF NOT EXISTS ipd_beds (" +
                     "bed_id VARCHAR(50) PRIMARY KEY, " +
@@ -2001,7 +2017,7 @@ public class DBConnection {
             "patient_vitals", "nursing_notes", "medication_administration",
             "patient_monitoring", "nurse_shift", "injection_records",
             "inventory_requests", "emergency_alerts", "contact_queries",
-            "operation_reports", "birth_reports", "ipd_beds", "ipd_admissions", "post_discharge_followups"
+            "operation_reports", "birth_reports", "leave_requests", "ipd_beds", "ipd_admissions", "post_discharge_followups"
         };
         System.out.println("=========================================================");
         System.out.println(" Verifying PostgreSQL / Database Tables Status...");

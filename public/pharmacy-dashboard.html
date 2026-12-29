@@ -25,11 +25,24 @@
   .pharm-nav {
     background: var(--pharm-navy);
     color: white;
-    padding: 16px 32px;
+    padding: 12px 24px;
     display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
     justify-content: space-between;
     align-items: center;
+    gap: 16px;
+    overflow-x: auto;
+    white-space: nowrap;
     box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+  }
+  .pharm-nav > div { flex-shrink: 0; }
+  .pharm-nav > div:last-child {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 10px;
   }
   .pharm-brand {
     display: flex;
@@ -255,14 +268,16 @@
 
   @media (max-width: 768px) {
     .pharm-nav {
-      padding: 12px 16px !important;
-      flex-direction: column !important;
-      align-items: flex-start !important;
-      gap: 12px !important;
+      padding: 10px 12px !important;
+      flex-direction: row !important;
+      flex-wrap: nowrap !important;
+      align-items: center !important;
+      gap: 10px !important;
+      overflow-x: auto !important;
     }
     .pharm-nav > div:last-child {
-      width: 100% !important;
-      justify-content: space-between !important;
+      flex-wrap: nowrap !important;
+      justify-content: flex-start !important;
     }
     .stat-card-grid {
       grid-template-columns: 1fr !important;
@@ -3481,6 +3496,7 @@
 <script src="assets/js/mobile-responsive.js"></script>
 <script src="assets/js/live-clock-logger.js"></script>
   <script src="/assets/js/hospital-settings.js"></script>
+  <script src="/assets/js/leave-request.js"></script>
 </body>
 </html>
 

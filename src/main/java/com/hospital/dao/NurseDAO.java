@@ -468,17 +468,29 @@ public class NurseDAO {
      * Dynamically assigns an available nurse from nurses table to a new appointment.
      */
     public Map<String, String> assignNurseToAppointment(String appointmentId, String patientId, String doctorId, String doctorName, String department, String appointmentDate, String appointmentTime) {
+        return assignNurseToAppointment(appointmentId, patientId, doctorId, doctorName, department, appointmentDate, appointmentTime, "", "");
+    }
+
+    public Map<String, String> assignNurseToAppointment(String appointmentId, String patientId, String doctorId, String doctorName, String department, String appointmentDate, String appointmentTime, String preferredNurseId, String preferredNurseName) {
         Map<String, String> result = new HashMap<>();
         String nurseId = "";
         String nurseName = "";
 
         String selectNurseSql = "SELECT nurse_id, name, full_name FROM nurses WHERE LOWER(COALESCE(status, 'Active')) = 'active' ORDER BY RANDOM() LIMIT 1";
+        if (preferredNurseId != null && !preferredNurseId.trim().isEmpty()) {
+            selectNurseSql = "SELECT nurse_id, name, full_name FROM nurses WHERE LOWER(COALESCE(status, 'Active')) = 'active' AND (nurse_id = ? OR LOWER(COALESCE(name, full_name)) = LOWER(?)) LIMIT 1";
+        }
         try (Connection conn = DBConnection.getValidatedConnection();
-             PreparedStatement ps = conn.prepareStatement(selectNurseSql);
-             ResultSet rs = ps.executeQuery()) {
-            if (rs.next()) {
-                nurseId = rs.getString("nurse_id");
-                nurseName = rs.getString("name") != null ? rs.getString("name") : rs.getString("full_name");
+             PreparedStatement ps = conn.prepareStatement(selectNurseSql)) {
+            if (preferredNurseId != null && !preferredNurseId.trim().isEmpty()) {
+                ps.setString(1, preferredNurseId.trim());
+                ps.setString(2, preferredNurseName != null ? preferredNurseName.trim() : "");
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    nurseId = rs.getString("nurse_id");
+                    nurseName = rs.getString("name") != null ? rs.getString("name") : rs.getString("full_name");
+                }
             }
         } catch (Exception ignored) {}
 
@@ -489,6 +501,18 @@ public class NurseDAO {
             return result;
         }
         if (nurseName == null) nurseName = "";
+
+        if (preferredNurseId != null && !preferredNurseId.trim().isEmpty() && nurseId.trim().isEmpty()) {
+            // Selected nurse is not active. Fall back to any active nurse.
+            try (Connection conn = DBConnection.getValidatedConnection();
+                 PreparedStatement ps = conn.prepareStatement("SELECT nurse_id, name, full_name FROM nurses WHERE LOWER(COALESCE(status, 'Active')) = 'active' ORDER BY RANDOM() LIMIT 1");
+                 ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    nurseId = rs.getString("nurse_id");
+                    nurseName = rs.getString("name") != null ? rs.getString("name") : rs.getString("full_name");
+                }
+            } catch (Exception ignored) {}
+        }
 
         String patientName = "Patient " + patientId;
         String patientAge = "30";

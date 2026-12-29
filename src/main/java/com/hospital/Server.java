@@ -424,6 +424,7 @@ public class Server {
         }
         if (path.equals("/api/doctor/prescribe")) return "POST".equals(m) && roleIn(r, "doctor", "admin");
         if (path.equals("/api/patients")) return roleIn(r, "doctor", "nurse", "receptionist", "pharmacy", "technician", "admin");
+        if (path.equals("/api/nurses")) return "GET".equals(m) && roleIn(r, "doctor", "nurse", "receptionist", "admin");
 
         // Patient portal APIs always use the signed-in patient's own ID.
         if (path.startsWith("/api/patient/")) return r.equals("patient");
@@ -468,6 +469,8 @@ public class Server {
         if (path.equals("/api/daily-report/send") || path.equals("/api/daily-reports")) return roleIn(r, "doctor", "nurse", "technician", "pharmacy", "admin");
         if (path.equals("/api/operation-reports") || path.equals("/api/operation-reports/update-status")) return roleIn(r, "doctor", "nurse", "admin");
         if (path.equals("/api/birth-reports")) return roleIn(r, "doctor", "nurse", "admin");
+        if (path.equals("/api/leave-requests")) return roleIn(r, "doctor", "nurse", "pharmacy", "technician", "receptionist", "admin");
+        if (path.equals("/api/admin/leave-requests")) return r.equals("admin");
         if (path.equals("/api/ipd/add-floor") || path.equals("/api/ipd/add-room")) return r.equals("admin");
         if (path.equals("/api/ipd/beds") || path.equals("/api/ipd/admissions") || path.equals("/api/ipd/discharge")) return roleIn(r, "doctor", "nurse", "receptionist", "admin");
         if (path.equals("/api/ipd/followups")) return "GET".equals(m) ? roleIn(r, "patient", "doctor", "nurse", "receptionist", "admin") : roleIn(r, "doctor", "nurse", "receptionist", "admin");
@@ -647,6 +650,7 @@ public class Server {
 
         // Multi-Doctor Dynamic Availability APIs
         addRoute(server, "/api/doctors", new DoctorsHandler());
+        addRoute(server, "/api/nurses", new NursesHandler());
         addRoute(server, "/api/doctor/toggle-availability", new ToggleAvailabilityHandler());
         addRoute(server, "/api/doctor/update", new UpdateDoctorHandler());
         addRoute(server, "/api/doctor/delete", new DeleteDoctorHandler());
@@ -778,6 +782,8 @@ public class Server {
         addRoute(server, "/api/operation-reports", new OperationReportsHandler());
         addRoute(server, "/api/operation-reports/update-status", new UpdateOperationStatusHandler());
         addRoute(server, "/api/birth-reports", new BirthReportsHandler());
+        addRoute(server, "/api/leave-requests", new LeaveRequestsHandler());
+        addRoute(server, "/api/admin/leave-requests", new AdminLeaveRequestsHandler());
 
         // Option B: IPD Bed & Admission Management APIs
         addRoute(server, "/api/ipd/beds", new IpdBedsHandler());
@@ -1679,6 +1685,34 @@ public class Server {
         }
     }
 
+    // GET /api/nurses -> Returns active nurses from the database
+    static class NursesHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
+                return;
+            }
+            List<com.hospital.model.Nurse> nurses = nurseDAO.getAllNurses();
+            StringBuilder sb = new StringBuilder("[");
+            int count = 0;
+            for (com.hospital.model.Nurse n : nurses) {
+                String status = n.getStatus() != null ? n.getStatus() : "Active";
+                if (!"active".equalsIgnoreCase(status)) continue;
+                if (count > 0) sb.append(",");
+                sb.append("{\"nurseId\":\"").append(escape(n.getNurseId()))
+                  .append("\",\"name\":\"").append(escape(n.getName()))
+                  .append("\",\"fullName\":\"").append(escape(n.getFullName()))
+                  .append("\",\"department\":\"").append(escape(n.getDepartment()))
+                  .append("\",\"shift\":\"").append(escape(n.getShift()))
+                  .append("\",\"status\":\"").append(escape(status)).append("\"}");
+                count++;
+            }
+            sb.append("]");
+            send(exchange, 200, "application/json", sb.toString());
+        }
+    }
+
     // GET /api/admin/pharmacy-staff
     static class AdminPharmacyStaffHandler implements HttpHandler {
         @Override
@@ -1741,6 +1775,7 @@ public class Server {
             if (fields.containsKey("qualification")) doc.setQualification(fields.get("qualification"));
             if (fields.containsKey("category")) doc.setCategory(fields.get("category"));
             if (fields.containsKey("consultationFees")) try { doc.setConsultationFees(Double.parseDouble(fields.get("consultationFees"))); } catch(Exception ignored){}
+            if (fields.containsKey("consultationFee")) try { doc.setConsultationFees(Double.parseDouble(fields.get("consultationFee"))); } catch(Exception ignored){}
             if (fields.containsKey("workingDays")) doc.setWorkingDays(fields.get("workingDays"));
             if (fields.containsKey("workingHours")) doc.setWorkingHours(fields.get("workingHours"));
             if (fields.containsKey("status")) doc.setAvailableStatus(fields.get("status"));
@@ -1890,7 +1925,9 @@ public class Server {
                 Appointment appt = new Appointment(apptId, pId, pName, docId, dName, dept, date, time, reqStatus, reqPaymentStatus, apptType);
                 boolean ok = appointmentDAO.createAppointment(appt);
 
-                Map<String, String> nurseAssign = nurseDAO.assignNurseToAppointment(apptId, pId, docId, dName, dept, date, time);
+                String reqNurseId = fields.getOrDefault("nurseId", "").trim();
+                String reqNurseName = fields.getOrDefault("nurseName", "").trim();
+                Map<String, String> nurseAssign = nurseDAO.assignNurseToAppointment(apptId, pId, docId, dName, dept, date, time, reqNurseId, reqNurseName);
                 String assignedNurseId = nurseAssign.getOrDefault("nurseId", "");
                 String assignedNurseName = nurseAssign.getOrDefault("nurseName", "");
 
@@ -7228,6 +7265,142 @@ public class Server {
     // =========================================================================
     // OPTION B: IPD BED & ADMISSION MANAGEMENT HANDLERS
     // =========================================================================
+
+    // GET & POST /api/leave-requests - staff submit and view their own leave requests
+    static class LeaveRequestsHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            SessionInfo s = getSession(exchange);
+            if (s == null) {
+                send(exchange, 401, "application/json", "{\"success\":false,\"authRequired\":true,\"message\":\"Please sign in to continue.\"}");
+                return;
+            }
+            String method = exchange.getRequestMethod();
+            String email = s.email == null ? "" : s.email.trim();
+            if ("GET".equalsIgnoreCase(method)) {
+                StringBuilder sb = new StringBuilder("[");
+                try (Connection conn = DBConnection.getConnection();
+                     PreparedStatement ps = conn.prepareStatement("SELECT * FROM leave_requests WHERE LOWER(email)=LOWER(?) ORDER BY created_at DESC")) {
+                    ps.setString(1, email);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        int count = 0;
+                        while (rs.next()) {
+                            if (count > 0) sb.append(",");
+                            sb.append(leaveRequestJson(rs));
+                            count++;
+                        }
+                    }
+                } catch (Exception e) {
+                    System.err.println("Leave request load error: " + e.getMessage());
+                }
+                sb.append("]");
+                send(exchange, 200, "application/json", sb.toString());
+                return;
+            }
+            if (!"POST".equalsIgnoreCase(method)) {
+                send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
+                return;
+            }
+            Map<String, String> m = parseJsonFlat(readRequestBodyStr(exchange));
+            String leaveType = m.getOrDefault("leaveType", "").trim();
+            String fromDate = m.getOrDefault("fromDate", "").trim();
+            String toDate = m.getOrDefault("toDate", "").trim();
+            String reason = m.getOrDefault("reason", "").trim();
+            if (leaveType.isEmpty() || fromDate.isEmpty() || toDate.isEmpty() || reason.isEmpty()) {
+                send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"Please fill the leave type, dates and reason.\"}");
+                return;
+            }
+            if (toDate.compareTo(fromDate) < 0) {
+                send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"End date cannot be before the start date.\"}");
+                return;
+            }
+            String leaveId = "LV-" + System.currentTimeMillis();
+            String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date());
+            boolean ok = false;
+            try (Connection conn = DBConnection.getConnection();
+                 PreparedStatement ps = conn.prepareStatement("INSERT INTO leave_requests (leave_id, email, role, staff_name, leave_type, from_date, to_date, reason, status, admin_notes, reviewed_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', '', '', ?, ?)")) {
+                ps.setString(1, leaveId);
+                ps.setString(2, email);
+                ps.setString(3, normalizeRoleName(s.role));
+                ps.setString(4, s.name == null ? "" : s.name);
+                ps.setString(5, leaveType);
+                ps.setString(6, fromDate);
+                ps.setString(7, toDate);
+                ps.setString(8, reason);
+                ps.setString(9, now);
+                ps.setString(10, now);
+                ok = ps.executeUpdate() > 0;
+            } catch (Exception e) {
+                System.err.println("Leave request save error: " + e.getMessage());
+            }
+            send(exchange, 200, "application/json", String.format("{\"success\":%b,\"leaveId\":\"%s\",\"message\":\"%s\"}", ok, escape(leaveId), ok ? "Leave request submitted for admin approval." : "Failed to submit leave request."));
+        }
+    }
+
+    // GET & POST /api/admin/leave-requests - admin approves or rejects staff leave requests
+    static class AdminLeaveRequestsHandler implements HttpHandler {
+        @Override
+        public void handle(HttpExchange exchange) throws IOException {
+            String method = exchange.getRequestMethod();
+            if ("GET".equalsIgnoreCase(method)) {
+                StringBuilder sb = new StringBuilder("[");
+                try (Connection conn = DBConnection.getConnection();
+                     PreparedStatement ps = conn.prepareStatement("SELECT * FROM leave_requests ORDER BY created_at DESC");
+                     ResultSet rs = ps.executeQuery()) {
+                    int count = 0;
+                    while (rs.next()) {
+                        if (count > 0) sb.append(",");
+                        sb.append(leaveRequestJson(rs));
+                        count++;
+                    }
+                } catch (Exception e) {
+                    System.err.println("Admin leave request load error: " + e.getMessage());
+                }
+                sb.append("]");
+                send(exchange, 200, "application/json", sb.toString());
+                return;
+            }
+            if (!"POST".equalsIgnoreCase(method)) {
+                send(exchange, 405, "application/json", "{\"success\":false,\"message\":\"Method not allowed\"}");
+                return;
+            }
+            Map<String, String> m = parseJsonFlat(readRequestBodyStr(exchange));
+            String leaveId = m.getOrDefault("leaveId", "").trim();
+            String status = m.getOrDefault("status", "").trim();
+            String adminNotes = m.getOrDefault("adminNotes", "").trim();
+            if (leaveId.isEmpty() || !(status.equalsIgnoreCase("Approved") || status.equalsIgnoreCase("Rejected") || status.equalsIgnoreCase("Pending"))) {
+                send(exchange, 400, "application/json", "{\"success\":false,\"message\":\"Invalid leave request or status.\"}");
+                return;
+            }
+            SessionInfo s = getSession(exchange);
+            String reviewedBy = s != null && s.name != null ? s.name : "Admin";
+            String now = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date());
+            boolean ok = false;
+            try (Connection conn = DBConnection.getConnection();
+                 PreparedStatement ps = conn.prepareStatement("UPDATE leave_requests SET status=?, admin_notes=?, reviewed_by=?, updated_at=? WHERE leave_id=?")) {
+                ps.setString(1, status);
+                ps.setString(2, adminNotes);
+                ps.setString(3, reviewedBy);
+                ps.setString(4, now);
+                ps.setString(5, leaveId);
+                ok = ps.executeUpdate() > 0;
+            } catch (Exception e) {
+                System.err.println("Admin leave request update error: " + e.getMessage());
+            }
+            send(exchange, 200, "application/json", String.format("{\"success\":%b,\"message\":\"%s\"}", ok, ok ? "Leave request marked " + escape(status) : "Failed to update leave request."));
+        }
+    }
+
+    private static String leaveRequestJson(ResultSet rs) throws SQLException {
+        return String.format(
+                "{\"leaveId\":\"%s\",\"email\":\"%s\",\"role\":\"%s\",\"staffName\":\"%s\",\"leaveType\":\"%s\",\"fromDate\":\"%s\",\"toDate\":\"%s\",\"reason\":\"%s\",\"status\":\"%s\",\"adminNotes\":\"%s\",\"reviewedBy\":\"%s\",\"createdAt\":\"%s\",\"updatedAt\":\"%s\"}",
+                escape(rs.getString("leave_id")), escape(rs.getString("email")), escape(rs.getString("role")),
+                escape(rs.getString("staff_name")), escape(rs.getString("leave_type")),
+                escape(rs.getString("from_date")), escape(rs.getString("to_date")),
+                escape(rs.getString("reason")), escape(rs.getString("status")),
+                escape(rs.getString("admin_notes")), escape(rs.getString("reviewed_by")),
+                escape(rs.getString("created_at")), escape(rs.getString("updated_at")));
+    }
 
     private static String formatIpdBedsJsonList(List<IpdBed> list) {
         StringBuilder sb = new StringBuilder("[");
